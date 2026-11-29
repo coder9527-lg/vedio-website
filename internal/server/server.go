@@ -180,6 +180,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/videos/{id}/rating", s.handleRatingDelete)
 	mux.HandleFunc("GET /api/v1/videos/{id}/watch-later", s.handleWatchLaterGet)
 
+	// 追剧订阅（仅在启用持久化时可用，否则 503）；订阅/取消属个性化写操作，复用 personal.rating
+	mux.HandleFunc("GET /my-shows", s.handleMyShowsPage)
+	mux.HandleFunc("GET /api/v1/show-subscriptions", s.handleMyShowsAPIGet)
+	mux.HandleFunc("GET /api/v1/shows/{id}/subscribe", s.handleShowSubscribeStatus)
+	mux.HandleFunc("POST /api/v1/shows/{id}/subscribe", s.requirePerm(auth.PermPersonal, s.handleShowSubscribe))
+	mux.HandleFunc("DELETE /api/v1/shows/{id}/subscribe", s.requirePerm(auth.PermPersonal, s.handleShowUnsubscribe))
+
 	// 视频标签（仅在启用持久化时可用，否则返回 503）
 	mux.HandleFunc("GET /api/v1/tags", s.handleTagList)
 	mux.HandleFunc("GET /api/v1/videos/{id}/tags", s.handleVideoTagList)

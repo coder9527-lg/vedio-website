@@ -190,6 +190,13 @@ CREATE TABLE IF NOT EXISTS users (
     updated_at    TIMESTAMP NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
+-- 剧集追剧订阅：一部剧一行，baseline_modtime 为订阅时该剧最新集 ModTime 快照，作为新集判定基线
+CREATE TABLE IF NOT EXISTS show_subscriptions (
+    show_id          TEXT PRIMARY KEY,
+    baseline_modtime TIMESTAMP NOT NULL,
+    created_at       TIMESTAMP NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_show_subscriptions_created ON show_subscriptions(created_at DESC);
 `)
 	if err != nil {
 		return err

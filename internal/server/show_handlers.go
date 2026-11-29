@@ -46,18 +46,27 @@ func (s *Server) handleShowPage(w http.ResponseWriter, r *http.Request) {
 			metaMap[vid] = md
 		}
 	}
-	s.render(w, "show.html", struct {
+	// 追剧订阅状态：未启用持久化时恒为 false，按钮在模板内随 StoreOn 隐藏
+	subscribed := false
+	if s.storeEnabled() {
+		if ok, err := s.store.IsShowSubscribed(show.ID); err == nil {
+			subscribed = ok
+		}
+	}
+	s.renderWithUser(w, r, "show.html", &struct {
 		basePage
-		Show     *media.Show
-		Metadata map[string]*media.Metadata
-		State    videoState
-		StoreOn  bool
+		Show       *media.Show
+		Metadata   map[string]*media.Metadata
+		State      videoState
+		StoreOn    bool
+		Subscribed bool
 	}{
-		basePage: basePage{Title: show.Title, AuthEnabled: s.authEnabled()},
-		Show:     show,
-		Metadata: metaMap,
-		State:    s.loadVideoState(),
-		StoreOn:  s.storeEnabled(),
+		basePage:   basePage{Title: show.Title, AuthEnabled: s.authEnabled()},
+		Show:       show,
+		Metadata:   metaMap,
+		State:      s.loadVideoState(),
+		StoreOn:    s.storeEnabled(),
+		Subscribed: subscribed,
 	})
 }
 

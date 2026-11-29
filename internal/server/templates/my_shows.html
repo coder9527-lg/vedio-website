@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{.Title}}</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+  <!-- 防闪烁：首帧绘制前按本地偏好写好 data-theme，与 theme.js 共用 vw:theme 约定 -->
+  <script>
+    (function () {
+      try {
+        var m = localStorage.getItem('vw:theme');
+        if (m !== 'light' && m !== 'dark') m = 'system';
+        var t = m === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : m;
+        document.documentElement.setAttribute('data-theme', t);
+      } catch (e) {
+        document.documentElement.setAttribute('data-theme', 'dark');
+      }
+    })();
+  </script>
+  <script src="/static/js/theme.js" defer></script>
+  <!-- PWA：可安装到主屏，静默依赖浏览器自带安装入口 -->
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <meta name="theme-color" content="#0f172a">
+  <link rel="apple-touch-icon" href="/static/icon.svg">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="视频库">
+  <script src="/static/js/pwa.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <h1><a href="/" class="back-link">← 返回视频库</a></h1>
+    <div class="header-actions">
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换主题">🌓</button>
+      {{if .AuthEnabled}}
+      <form method="post" action="/logout" class="inline-form">
+        <button type="submit" class="btn-secondary">退出登录</button>
+      </form>
+      {{end}}
+    </div>
+  </header>
+
+  <main class="container">
+    <h2 class="stats-heading">📺 我的追剧 <span class="wl-count" data-ms-count>{{len .Cards}}</span></h2>
+    <p class="hint wl-hint">订阅后，剧集有新集入库会在这里标出未看集数；有更新的剧排在最前。</p>
+
+    {{if .Cards}}
+    <section class="shelf" aria-label="我的追剧">
+      <div class="shelf-row" data-ms-list>
+        {{range .Cards}}
+        <div class="history-card-wrap" data-ms-card data-id="{{.ShowID}}">
+          <a class="shelf-card" href="/shows/{{.ShowID}}">
+            <div class="thumb-wrap">
+              {{if .PosterVideoID}}
+              <img class="thumb" src="/artwork/{{.PosterVideoID}}/poster" alt="{{.Title}}" loading="lazy">
+              {{end}}
+              {{if gt .NewCount 0}}
+              <span class="ext-badge" title="订阅后新增的集数">{{.NewCount}} 集未看</span>
+              {{else}}
+              <span class="ext-badge">暂无更新</span>
+              {{end}}
+            </div>
+            <div class="meta">
+              <h2 class="video-name" title="{{.Title}}">{{.Title}}</h2>
+              <p class="resume-hint">共 {{.EpisodeCount}} 集 · 订阅于 {{.SubscribedAt.Format "2006-01-02"}}</p>
+            </div>
+          </a>
+          <button type="button" class="history-del-btn" data-ms-remove data-id="{{.ShowID}}"
+                  aria-label="取消追更" title="取消追更">✕</button>
+        </div>
+        {{end}}
+      </div>
+    </section>
+    {{else}}
+    <div class="empty">
+      <p>还没有追剧。</p>
+      <p class="hint">在剧集详情页点「🔕 追更本剧」，更新会集中收在这里。先去<a href="/?type=show">剧集页</a>看看吧。</p>
+    </div>
+    {{end}}
+  </main>
+
+  <!-- 纯前端取消追更：调 DELETE 接口成功后移除卡片并更新计数，无需整页刷新 -->
+  <script>
+    (function () {
+      var list = document.querySelector('[data-ms-list]');
+      var countEl = document.querySelector('[data-ms-count]');
+      if (!list) return;
+
+      function refreshCount() {
+        var remaining = list.querySelectorAll('[data-ms-card]').length;
+        if (countEl) countEl.textContent = String(remaining);
+      }
+
+      list.addEventListener('click', async function (e) {
+        var btn = e.target.closest('[data-ms-remove]');
+        if (!btn) return;
+        e.preventDefault();
+        var card = btn.closest('[data-ms-card]');
+        var id = btn.dataset.id;
+        btn.disabled = true;
+        try {
+          var res = await fetch('/api/v1/shows/' + id + '/subscribe', { method: 'DELETE' });
+          if (res.status === 401) { location.href = '/login'; return; }
+          if (res.status === 503) { alert('未启用持久化（DB_PATH 未配置）'); btn.disabled = false; return; }
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          if (card) {
+            card.remove();
+            refreshCount();
+            if (list.querySelectorAll('[data-ms-card]').length === 0) location.reload();
+          }
+        } catch (err) {
+          alert('取消追更失败: ' + err);
+          btn.disabled = false;
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

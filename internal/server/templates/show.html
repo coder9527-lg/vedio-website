@@ -58,6 +58,7 @@
         {{if .StoreOn}}
         <div class="pl-show-actions">
           <button type="button" class="btn-secondary" id="pl-show-add" data-show-id="{{.Show.ID}}">＋ 整剧加入播放列表</button>
+          <button type="button" class="btn-secondary" id="show-subscribe-btn" data-show-id="{{.Show.ID}}" data-subscribed="{{if .Subscribed}}true{{else}}false{{end}}">{{if .Subscribed}}🔔 取消追更{{else}}🔕 追更本剧{{end}}</button>
         </div>
         {{end}}
       </div>
@@ -229,6 +230,33 @@
           alert('已新建并加入「' + created.playlist.name + '」');
         } catch (err) {
           alert('创建失败: ' + err.message);
+        }
+      });
+    })();
+  </script>
+  <script>
+    // 追剧订阅：进入页面时按订阅状态初始化按钮，点击在追更/取消间切换
+    (() => {
+      const btn = document.getElementById('show-subscribe-btn');
+      if (!btn) return;
+      const showID = btn.dataset.showId;
+      const renderBtn = (subscribed) => {
+        btn.dataset.subscribed = subscribed ? 'true' : 'false';
+        btn.textContent = subscribed ? '🔔 取消追更' : '🔕 追更本剧';
+      };
+      btn.addEventListener('click', async () => {
+        const subscribed = btn.dataset.subscribed === 'true';
+        try {
+          const res = await fetch('/api/v1/shows/' + showID + '/subscribe', {
+            method: subscribed ? 'DELETE' : 'POST'
+          });
+          if (res.status === 401) { location.href = '/login'; return; }
+          if (res.status === 503) { alert('未启用持久化（DB_PATH 未配置）'); return; }
+          if (!res.ok) { alert('操作失败: HTTP ' + res.status); return; }
+          const data = await res.json();
+          renderBtn(data.subscribed);
+        } catch (err) {
+          alert('网络错误: ' + err.message);
         }
       });
     })();
