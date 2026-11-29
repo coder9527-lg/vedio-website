@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/coder9527-lg/vedio-website/internal/store"
 )
@@ -35,7 +36,48 @@ type statsData struct {
 	Years          []distItem
 	RecentCards    []shelfCard
 	CompletedCards []shelfCard
+	TrendDays      []trendDay   // 近 30 天滚动日趋势
+	WeekdayHeat    []heatCell2D // 星期×时段观看偏好（7 行 × 4 列，周一为首行）
+	RatingDist     []distItem   // 1–5 星评分分布（5★→1★ 降序）
+	HasTrend       bool         // 近 30 天内是否存在有效观看事件
+	HasRating      bool         // 是否存在任意评分
 }
+
+// trendWindowDays 是近 30 天滚动趋势的固定窗口长度（今天-29 … 今天）。
+const trendWindowDays = 30
+
+// trendDay 是滚动趋势中的一个自然日桶，Label 已在 handler 预格式化（模板无日期函数）。
+type trendDay struct {
+	Label   string  // 如 "11-22 周六"
+	Seconds float64 // 当天累计观看秒数
+	Percent float64 // 相对窗口内最活跃日的百分比 0–100
+}
+
+// heatSlotCount 是星期×时段热力的时段桶数：凌晨/上午/下午/晚间。
+const heatSlotCount = 4
+
+// heatCell2D 是星期×时段热力中的一个单元格。
+type heatCell2D struct {
+	Weekday string  // 行标签：周一…周日
+	Slot    string  // 列标签：凌晨/上午/下午/晚间
+	Seconds float64 // 该格累计观看秒数
+	Level   int     // 色档 0–4，对应 .heat-lv0…lv4
+}
+
+// 热力色档按矩阵内最大累计秒数归一后的百分比（左闭右开）映射，
+// 保证任意数据量下都呈现相对强弱；阈值为具名常量以便测试锁定边界。
+const (
+	heatLevel2Pct = 25.0 // [25%,50%) → lv2
+	heatLevel3Pct = 50.0 // [50%,75%) → lv3
+	heatLevel4Pct = 75.0 // [75%,100%] → lv4
+	heatFullPct   = 100.0
+)
+
+// heatSlotNames 与 heatSlotOf 的小时分段（本地时间，左闭右开）一一对应。
+var heatSlotNames = []string{"凌晨", "上午", "下午", "晚间"}
+
+// heatWeekdayNames 以周一为首行排列。
+var heatWeekdayNames = []string{"周一", "周二", "周三", "周四", "周五", "周六", "周日"}
 
 // handleStats 渲染观影统计仪表盘。未启用持久化时渲染空态而非 503（页面而非 API）。
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
@@ -58,6 +100,21 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	data.RecentCards = s.buildStatsShelf(s.recentProgressIDs())
 	data.CompletedCards = s.buildStatsShelf(s.completedProgressIDs())
 	data.Genres, data.Years = s.buildDistribution()
+
+	// REQ-008：时间趋势 / 星期×时段偏好 / 评分分布，全部请求时只读内存聚合，
+	// 查询失败仅记日志按零值/空态渲染，与上面既有分区的容错策略保持一致。
+	events, err := s.store.AllWatchEvents()
+	if err != nil {
+		log.Printf("读取观看历史事件失败: %v", err)
+	}
+	data.TrendDays, data.HasTrend = s.buildTrendDays(events, time.Now())
+	data.WeekdayHeat = s.buildWeekdayHeat(events)
+
+	ratings, err := s.store.RatingMap()
+	if err != nil {
+		log.Printf("读取评分分布失败: %v", err)
+	}
+	data.RatingDist, data.HasRating = buildRatingDistribution(ratings)
 
 	s.renderWithUser(w, r, "stats.html", &data)
 }
@@ -163,4 +220,147 @@ func buildDistItems(count map[string]int, limit int, sortKeys func([]string)) []
 		items = append(items, distItem{Name: k, Count: count[k], Percent: pct})
 	}
 	return items
+}
+
+// shortWeekday 把 Go 的 Weekday 转成中文短星期（周日…周六），用于趋势日桶标签。
+var shortWeekday = []string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
+
+// buildTrendDays 计算近 30 天（今天-29 … 今天，本地自然日）滚动观看趋势。
+// 复用 watch_events 会话事件并在内存按本地日期分桶（与 /review 同范式，禁止 SQL 截日期）；
+// 悬空视频事件不计入。返回固定长度 30 的日桶（无活动补零桶）与窗口内是否有有效观看。
+func (s *Server) buildTrendDays(events []store.WatchEvent, now time.Time) ([]trendDay, bool) {
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	first := today.AddDate(0, 0, -(trendWindowDays - 1)) // 窗口左端点（含）
+
+	// 按 "2006-01-02" 累计本地日秒数，避免直接做日期除法在跨月/跨年时出错。
+	daySeconds := make(map[string]float64, trendWindowDays)
+	var total float64
+	for _, ev := range events {
+		if _, ok := s.library.Get(ev.VideoID); !ok {
+			continue // 悬空事件与 /review、buildStatsShelf 同口径跳过
+		}
+		local := ev.StartedAt.Local()
+		if local.Before(first) {
+			continue // 早于最近 30 天窗口
+		}
+		day := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, local.Location())
+		if day.After(today) {
+			continue // 防御性：忽略异常未来时间
+		}
+		key := day.Format("2006-01-02")
+		daySeconds[key] += ev.WatchSeconds
+		total += ev.WatchSeconds
+	}
+
+	// 求窗口内最活跃日秒数，作为条形百分比分母；为 0 时统一 0%，避免除零。
+	var maxSeconds float64
+	for _, sec := range daySeconds {
+		if sec > maxSeconds {
+			maxSeconds = sec
+		}
+	}
+
+	days := make([]trendDay, 0, trendWindowDays)
+	for i := 0; i < trendWindowDays; i++ {
+		d := first.AddDate(0, 0, i)
+		sec := daySeconds[d.Format("2006-01-02")]
+		var pct float64
+		if maxSeconds > 0 {
+			pct = sec / maxSeconds * 100
+		}
+		days = append(days, trendDay{
+			Label:   d.Format("01-02") + " " + shortWeekday[int(d.Weekday())],
+			Seconds: sec,
+			Percent: pct,
+		})
+	}
+	return days, total > 0
+}
+
+// heatSlotOf 把本地小时映射到 4 个时段桶下标：凌晨[0,6) 上午[6,12) 下午[12,18) 晚间[18,24)。
+func heatSlotOf(hour int) int {
+	if hour < 0 || hour > 23 {
+		return 0
+	}
+	return hour / 6
+}
+
+// buildWeekdayHeat 把全部观看事件按本地星期（周一为首行）× 4 时段聚合成 7×4 热力矩阵。
+// 色档按矩阵内最大累计秒数归一：无活动 lv0，其余按相对峰值的 25/50/75% 阈值落 lv1–lv4。
+func (s *Server) buildWeekdayHeat(events []store.WatchEvent) []heatCell2D {
+	var matrix [7][heatSlotCount]float64 // 行：周一…周日；列：凌晨/上午/下午/晚间
+	var maxSeconds float64
+	for _, ev := range events {
+		if _, ok := s.library.Get(ev.VideoID); !ok {
+			continue
+		}
+		local := ev.StartedAt.Local()
+		row := (int(local.Weekday()) + 6) % 7 // Go 周日=0 → 换算为周一=0
+		col := heatSlotOf(local.Hour())
+		matrix[row][col] += ev.WatchSeconds
+		if matrix[row][col] > maxSeconds {
+			maxSeconds = matrix[row][col]
+		}
+	}
+
+	cells := make([]heatCell2D, 0, 7*heatSlotCount)
+	for row := 0; row < 7; row++ {
+		for col := 0; col < heatSlotCount; col++ {
+			sec := matrix[row][col]
+			level := 0
+			if maxSeconds > 0 && sec > 0 {
+				pct := sec / maxSeconds * heatFullPct
+				switch {
+				case pct >= heatLevel4Pct:
+					level = 4
+				case pct >= heatLevel3Pct:
+					level = 3
+				case pct >= heatLevel2Pct:
+					level = 2
+				default:
+					level = 1
+				}
+			}
+			cells = append(cells, heatCell2D{
+				Weekday: heatWeekdayNames[row],
+				Slot:    heatSlotNames[col],
+				Seconds: sec,
+				Level:   level,
+			})
+		}
+	}
+	return cells
+}
+
+// buildRatingDistribution 基于全量评分统计 1–5 星各档数量，固定按 5★→1★ 降序返回 5 行；
+// 百分比相对最高一档计数（取整，与既有 distItem 口径一致）。无评分时返回 nil 与 false，由模板渲染空态。
+func buildRatingDistribution(ratings map[string]store.Rating) ([]distItem, bool) {
+	if len(ratings) == 0 {
+		return nil, false
+	}
+	var count [6]int // 下标 1–5 对应星级
+	var maxCount int
+	for _, r := range ratings {
+		if r.Stars < 1 || r.Stars > 5 {
+			continue
+		}
+		count[r.Stars]++
+		if count[r.Stars] > maxCount {
+			maxCount = count[r.Stars]
+		}
+	}
+	rows := make([]distItem, 0, 5)
+	for stars := 5; stars >= 1; stars-- {
+		c := count[stars]
+		pct := 0
+		if maxCount > 0 {
+			pct = int(math.Round(float64(c) * 100 / float64(maxCount)))
+		}
+		rows = append(rows, distItem{
+			Name:    strings.Repeat("★", stars),
+			Count:   c,
+			Percent: pct,
+		})
+	}
+	return rows, true
 }

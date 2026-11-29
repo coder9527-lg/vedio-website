@@ -126,6 +126,70 @@
       {{end}}
     </section>
 
+    <!-- REQ-008：近 30 天滚动观看趋势（watch_events 内存聚合，无活动补零桶保持时间轴连续） -->
+    <section class="dist-section" aria-label="近 30 天观看趋势" data-trend-30d>
+      <h2 class="shelf-title">近 30 天观看趋势</h2>
+      {{if .HasTrend}}
+      {{range .TrendDays}}
+      <div class="dist-row" data-trend-day data-seconds="{{.Seconds}}">
+        <span class="dist-name">{{.Label}}</span>
+        <span class="dist-bar"><span class="dist-fill" style="width: {{.Percent}}%"></span></span>
+        <span class="dist-count">{{formatWatchHours .Seconds}}</span>
+      </div>
+      {{end}}
+      {{else}}
+      <p class="empty" data-trend-empty>近 30 天暂无观看记录，开始播放后这里会出现每日观看趋势。</p>
+      {{end}}
+    </section>
+
+    <!-- REQ-008：星期 × 时段观看偏好（7 行 × 4 时段，复用 .heat-cell/.heat-lv* 纯 CSS 色块） -->
+    <section class="dist-section" aria-label="星期时段观看偏好" data-weekday-heat>
+      <h2 class="shelf-title">星期 × 时段观看偏好</h2>
+      <div class="heat-wrap">
+        <div class="heat-grid" style="grid-template-columns: repeat(5, auto); grid-auto-flow: row; align-items: center; grid-template-rows: none;">
+          <span></span>
+          <span class="heat-month" style="text-align:center;">凌晨</span>
+          <span class="heat-month" style="text-align:center;">上午</span>
+          <span class="heat-month" style="text-align:center;">下午</span>
+          <span class="heat-month" style="text-align:center;">晚间</span>
+          {{range .WeekdayHeat}}
+          {{if eq .Slot "凌晨"}}
+          <span class="heat-month">{{.Weekday}}</span>
+          {{end}}
+          <span class="heat-cell heat-lv{{.Level}}" data-heat-cell title="{{.Weekday}} {{.Slot}}：观看 {{formatWatchHours .Seconds}}"></span>
+          {{end}}
+        </div>
+      </div>
+      <div class="heat-legend" aria-hidden="true">
+        <span class="hint">少</span>
+        <span class="heat-cell heat-lv0"></span>
+        <span class="heat-cell heat-lv1"></span>
+        <span class="heat-cell heat-lv2"></span>
+        <span class="heat-cell heat-lv3"></span>
+        <span class="heat-cell heat-lv4"></span>
+        <span class="hint">多</span>
+      </div>
+      {{if not .HasTrend}}
+      <p class="empty" data-heat-empty>暂无观看记录，产生播放后这里会按星期与时段显示观看偏好。</p>
+      {{end}}
+    </section>
+
+    <!-- REQ-008：1–5 星评分分布（RatingMap 内存计数，固定 5★→1★ 降序） -->
+    <section class="dist-section" aria-label="评分分布" data-rating-dist>
+      <h2 class="shelf-title">我的评分分布</h2>
+      {{if .HasRating}}
+      {{range .RatingDist}}
+      <div class="dist-row" data-rating-row>
+        <span class="dist-name">{{.Name}}</span>
+        <span class="dist-bar"><span class="dist-fill" style="width: {{.Percent}}%"></span></span>
+        <span class="dist-count">{{.Count}} 部</span>
+      </div>
+      {{end}}
+      {{else}}
+      <p class="empty" data-rating-empty>还没有评分，给影片打 1–5 星后这里会显示评分分布。</p>
+      {{end}}
+    </section>
+
     {{if .RecentCards}}
     <section class="shelf" aria-label="最近观看">
       <h2 class="shelf-title">最近观看</h2>
