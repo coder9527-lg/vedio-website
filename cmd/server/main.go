@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/coder9527-lg/vedio-website/internal/auth"
 	"github.com/coder9527-lg/vedio-website/internal/config"
+	"github.com/coder9527-lg/vedio-website/internal/jobstatus"
 	"github.com/coder9527-lg/vedio-website/internal/media"
 	"github.com/coder9527-lg/vedio-website/internal/server"
 	"github.com/coder9527-lg/vedio-website/internal/store"
@@ -23,6 +25,9 @@ func main() {
 	log.SetFlags(log.LstdFlags | log.Lshortfile)
 
 	cfg := config.Load()
+
+	// 后台任务状态注册表：纯内存、不落库，聚合四个周期/常驻任务的最近运行状态供 /admin/jobs 只读展示。
+	jobs := jobstatus.New()
 
 	library := media.NewLibrary(cfg.MediaDir, media.DefaultExts)
 	// 无条件登记缓存目录：手动元信息编辑只依赖该可写目录，与是否配置 TMDB_API_KEY 解耦；
@@ -92,20 +97,36 @@ func main() {
 	} else {
 		log.Println("HLS 在线转码已关闭（TRANSCODE_ENABLED=false）")
 	}
+	// 转码可用时注入注册表（回收循环内部登记运行态）；不可用时登记停用态，保持任务页四行完整
+	if transcoder != nil {
+		transcoder.SetJobRegistry(jobs)
+	} else {
+		jobs.Register(jobstatus.KeyTranscodeReap, jobstatus.Status{
+			Name: "转码会话回收", Enabled: false, Interval: 30 * time.Second,
+		})
+	}
 
 	// 文件监听：媒体目录变更后自动增量更新索引
 	var watcher *media.Watcher
 	if cfg.WatchEnabled {
 		watcher = media.NewWatcher(library, cfg.MediaDir, cfg.WatchDebounce)
+		watcher.SetJobRegistry(jobs)
 		go watcher.Run()
 	} else {
 		log.Println("文件监听已关闭（WATCH_ENABLED=false）")
+		// 停用时仍登记一行，任务页据此展示“已停用”，避免该任务在页面上凭空消失
+		jobs.Register(jobstatus.KeyWatcher, jobstatus.Status{
+			Name: "文件监听", Enabled: false, EventDriven: true, Interval: cfg.WatchDebounce,
+		})
 	}
 
 	// 定时全量兜底：NFS/SMB 等网络盘 inotify 事件可能丢失，按需开启
 	var ticker *time.Ticker
 	var tickerDone chan struct{}
 	if cfg.RescanInterval > 0 {
+		jobs.Register(jobstatus.KeyRescan, jobstatus.Status{
+			Name: "定时全量兜底扫描", Enabled: true, Interval: cfg.RescanInterval,
+		})
 		ticker = time.NewTicker(cfg.RescanInterval)
 		tickerDone = make(chan struct{})
 		go func() {
@@ -114,8 +135,10 @@ func main() {
 				case <-ticker.C:
 					if n, err := library.Scan(); err != nil {
 						log.Printf("定时扫描失败: %v", err)
+						jobs.RecordFailure(jobstatus.KeyRescan, "定时扫描失败: "+err.Error())
 					} else {
 						log.Printf("定时全量扫描完成，索引视频 %d 个", n)
+						jobs.RecordSuccess(jobstatus.KeyRescan, fmt.Sprintf("全量扫描完成，索引视频 %d 个", n))
 					}
 				case <-tickerDone:
 					return
@@ -123,6 +146,11 @@ func main() {
 			}
 		}()
 		log.Printf("定时全量兜底扫描已开启，间隔 %s", cfg.RescanInterval)
+	} else {
+		// 间隔为 0 表示关闭：登记为停用，任务页展示“已停用”而非缺失
+		jobs.Register(jobstatus.KeyRescan, jobstatus.Status{
+			Name: "定时全量兜底扫描", Enabled: false, Interval: cfg.RescanInterval,
+		})
 	}
 
 	// SQLite 持久化（播放进度/收藏）：DB_PATH 留空则禁用，打开失败时降级运行而不是崩溃
@@ -147,6 +175,9 @@ func main() {
 	var shareTicker *time.Ticker
 	var shareTickerDone chan struct{}
 	if db != nil && cfg.ShareCleanupInterval > 0 {
+		jobs.Register(jobstatus.KeyShareCleanup, jobstatus.Status{
+			Name: "过期分享清理", Enabled: true, Interval: cfg.ShareCleanupInterval,
+		})
 		shareTicker = time.NewTicker(cfg.ShareCleanupInterval)
 		shareTickerDone = make(chan struct{})
 		go func() {
@@ -155,8 +186,12 @@ func main() {
 				case <-shareTicker.C:
 					if n, err := db.DeleteExpiredShares(time.Now().UTC()); err != nil {
 						log.Printf("清理过期分享失败: %v", err)
+						jobs.RecordFailure(jobstatus.KeyShareCleanup, "清理过期分享失败: "+err.Error())
 					} else if n > 0 {
 						log.Printf("已清理 %d 条过期分享", n)
+						jobs.RecordSuccess(jobstatus.KeyShareCleanup, fmt.Sprintf("已清理 %d 条过期分享", n))
+					} else {
+						jobs.RecordSuccess(jobstatus.KeyShareCleanup, "巡检正常，无过期分享")
 					}
 				case <-shareTickerDone:
 					return
@@ -164,6 +199,11 @@ func main() {
 			}
 		}()
 		log.Printf("过期分享定时清理已开启，间隔 %s", cfg.ShareCleanupInterval)
+	} else {
+		// 未启用持久化或间隔为 0：登记为停用并保留配置周期，任务页展示“已停用”
+		jobs.Register(jobstatus.KeyShareCleanup, jobstatus.Status{
+			Name: "过期分享清理", Enabled: false, Interval: cfg.ShareCleanupInterval,
+		})
 	}
 
 	// 认证器：访问密码或管理员引导任一配置即启用。
@@ -199,6 +239,8 @@ func main() {
 	if err != nil {
 		log.Fatalf("初始化服务失败: %v", err)
 	}
+	// 注入后台任务注册表，供 /admin/jobs 页面与同源 JSON 接口只读聚合展示
+	srv.SetJobRegistry(jobs)
 
 	httpServer := &http.Server{
 		Addr:              ":" + cfg.Port,

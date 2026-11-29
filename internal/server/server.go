@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/coder9527-lg/vedio-website/internal/auth"
+	"github.com/coder9527-lg/vedio-website/internal/jobstatus"
 	"github.com/coder9527-lg/vedio-website/internal/media"
 	"github.com/coder9527-lg/vedio-website/internal/store"
 )
@@ -39,6 +40,14 @@ type Server struct {
 	// 标签页会复用一行（可接受的折衷）；服务重启后 map 清空，下次上报自动补建新行。
 	watchSessionMu sync.Mutex
 	watchSession   map[string]int64
+
+	// jobs 后台任务状态注册表，nil 时任务页返回空列表（不依赖 DB，零配置可用）
+	jobs *jobstatus.Registry
+}
+
+// SetJobRegistry 注入后台任务状态注册表，须在 Handler 构建前调用；未注入时任务页安全降级为空态。
+func (s *Server) SetJobRegistry(r *jobstatus.Registry) {
+	s.jobs = r
 }
 
 func New(library *media.Library, thumbs *media.Thumbnailer, transcoder *media.Transcoder, st *store.Store, authenticator *auth.Authenticator, scraper *media.Scraper, cookieSecure bool) (*Server, error) {
@@ -107,6 +116,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /cache/health", s.requirePerm(auth.PermSystemHealth, s.handleCacheHealth))
 	mux.HandleFunc("POST /api/v1/cache/thumb/orphans", s.requirePerm(auth.PermSystemHealth, s.handleCacheThumbCleanup))
 	mux.HandleFunc("POST /api/v1/cache/tmdb/orphans", s.requirePerm(auth.PermSystemHealth, s.handleCacheTMDBCleanup))
+	// 后台定时任务可视化：admin 专属（system.health），纯内存只读，不依赖 SQLite
+	mux.HandleFunc("GET /admin/jobs", s.requirePerm(auth.PermSystemHealth, s.handleJobsPage))
+	mux.HandleFunc("GET /api/v1/admin/jobs", s.requirePerm(auth.PermSystemHealth, s.handleJobsAPI))
 	// 目录浏览：通配模式不匹配无尾斜杠的裸路径，根入口与子路径需分别注册
 	mux.HandleFunc("GET /browse", s.handleBrowse)
 	mux.HandleFunc("GET /browse/{rest...}", s.handleBrowse)

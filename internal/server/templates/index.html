@@ -120,6 +120,7 @@
           {{if .CurrentUser.Can "system.health"}}
           <a class="nav-dropdown-item" role="menuitem" href="/library/storage">🗂️ 片库存储分析</a>
           <a class="nav-dropdown-item" role="menuitem" href="/cache/health">🧹 缓存健康检查</a>
+          <a class="nav-dropdown-item" role="menuitem" href="/admin/jobs">🛰️ 后台任务</a>
           {{end}}
           {{if .CurrentUser.Can "transcode.admin"}}
           <a class="nav-dropdown-item" role="menuitem" href="/transcode/admin">🎛️ 转码任务</a>

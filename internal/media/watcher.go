@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/coder9527-lg/vedio-website/internal/jobstatus"
+
 	"github.com/fsnotify/fsnotify"
 )
 
@@ -32,6 +34,14 @@ type Watcher struct {
 
 	// pending 收集防抖窗口内需要处理的路径；true 表示可能已删除
 	pending map[string]bool
+
+	// jobs 可选的后台任务状态注册表，nil 时埋点全部静默跳过，保持零依赖默认行为
+	jobs *jobstatus.Registry
+}
+
+// SetJobRegistry 注入任务状态注册表，须在 Run 之前调用；未注入时不影响监听逻辑。
+func (w *Watcher) SetJobRegistry(r *jobstatus.Registry) {
+	w.jobs = r
 }
 
 // watchRetryInterval 是媒体目录不可用时的重试间隔，声明为变量便于测试覆写。
@@ -109,6 +119,10 @@ func (w *Watcher) runOnce() error {
 		log.Printf("监听启动全量扫描完成，索引视频 %d 个", n)
 	}
 	log.Printf("文件监听已启动: %s（防抖 %s）", w.root, w.debounce)
+	// 登记为事件驱动任务，周期字段记录防抖窗口；下次运行时间不适用（由文件事件触发）。
+	w.jobs.Register(jobstatus.KeyWatcher, jobstatus.Status{
+		Name: "文件监听", Enabled: true, EventDriven: true, Interval: w.debounce,
+	})
 
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
@@ -126,10 +140,12 @@ func (w *Watcher) runOnce() error {
 		case <-health.C:
 			// root 被卸载或删除后，旧 watch 不再产生事件；返回后由 Run 重新建立监听
 			if info, err := os.Stat(w.root); err != nil || !info.IsDir() {
+				w.jobs.RecordFailure(jobstatus.KeyWatcher, "媒体目录已不可用，等待重新挂载")
 				timer.Stop()
 				w.flush()
 				return errors.New("媒体目录已不可用，等待重新挂载")
 			}
+			w.jobs.RecordSuccess(jobstatus.KeyWatcher, "目录存活检查正常")
 
 		case ev, ok := <-fsw.Events:
 			if !ok {

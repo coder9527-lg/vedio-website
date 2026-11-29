@@ -14,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/coder9527-lg/vedio-website/internal/jobstatus"
 )
 
 // atomicTime 用 atomic.Value 保存最近访问时间，避免每个请求都抢会话锁。
@@ -168,6 +170,13 @@ type Transcoder struct {
 	sessions map[string]*session
 	subOnce  map[string]*sync.Once // 每个视频的内嵌字幕只提取一次（视频级共享，跨档位复用）
 	wg       sync.WaitGroup        // 等待全部 ffmpeg 进程退出
+
+	jobs *jobstatus.Registry // 可选的后台任务状态注册表，nil 时埋点静默跳过
+}
+
+// SetJobRegistry 注入任务状态注册表，须在转码服务启动前调用；未注入时不影响转码逻辑。
+func (t *Transcoder) SetJobRegistry(r *jobstatus.Registry) {
+	t.jobs = r
 }
 
 // SetOCRer 注入位图字幕 OCR 器。未注入或 OCR 不可用时，位图字幕轨保持
@@ -845,6 +854,9 @@ func (t *Transcoder) SubAssetPath(videoID, name string) (string, error) {
 func (t *Transcoder) reapLoop() {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
+	t.jobs.Register(jobstatus.KeyTranscodeReap, jobstatus.Status{
+		Name: "转码会话回收", Enabled: true, Interval: 30 * time.Second,
+	})
 	for {
 		select {
 		case <-t.ctx.Done():
@@ -863,6 +875,11 @@ func (t *Transcoder) reapLoop() {
 			t.mu.Unlock()
 			for _, sess := range idle {
 				sess.stop()
+			}
+			if n := len(idle); n > 0 {
+				t.jobs.RecordSuccess(jobstatus.KeyTranscodeReap, fmt.Sprintf("回收 %d 个空闲转码会话", n))
+			} else {
+				t.jobs.RecordSuccess(jobstatus.KeyTranscodeReap, "巡检正常，无空闲会话")
 			}
 		}
 	}

@@ -1370,6 +1370,73 @@ a.smart-rule-card { color: inherit; text-decoration: none; justify-content: spac
   .dist-size { flex-basis: 88px; }
 }
 
+/* 后台任务可视化：只读状态表与状态徽章（admin / system.health） */
+.jobs-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.jobs-table th,
+.jobs-table td {
+  padding: 10px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+.jobs-table thead th {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--surface-raised);
+}
+.jobs-table tbody tr:last-child td { border-bottom: none; }
+.jobs-table td { color: var(--text); }
+/* 最近结果列截断超长摘要，悬停 title 看全文 */
+.jobs-table .job-result {
+  max-width: 260px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.jobs-table .job-result-error { color: var(--danger); }
+/* 状态徽章：运行中（绿）/ 已停用（灰）/ 异常（红） */
+.job-status {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+.job-status-on {
+  color: #16a34a;
+  background: rgba(22, 163, 74, .12);
+  border-color: rgba(22, 163, 74, .4);
+}
+.job-status-off {
+  color: var(--muted);
+  background: var(--surface-raised);
+  border-color: var(--border);
+}
+.job-status-error {
+  color: var(--danger);
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+}
+:root[data-theme="light"] .job-status-on { color: #15803d; }
+@media (max-width: 600px) {
+  /* 窄屏横向滚动，避免七列挤压换行 */
+  .jobs-table { display: block; overflow-x: auto; }
+  .jobs-table .job-result { max-width: 160px; }
+}
+
 /* 跳过片头片尾：弹窗表单布局与顶部提示条 */
 .skip-input-line {
   display: flex;
