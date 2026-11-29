@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"time"
 
 	"github.com/coder9527-lg/vedio-website/internal/media"
 	"github.com/coder9527-lg/vedio-website/internal/store"
@@ -11,6 +12,13 @@ import (
 
 // 智能清单是无状态的实时规则视图：不落库、不可手工增删条目，
 // 每次请求按当前进度/收藏/标签数据现算，因此与普通播放列表完全解耦，零 schema 变更。
+
+// 新增内容属性/个人评价类规则的硬编码阈值（包内常量，不开放为配置项）。
+const (
+	smartTopRatedStars  = 4 // 高分佳作：个人评分 >= 4 星
+	smartRecentYears    = 5 // 近年新片：年份落在近 5 年窗口（含当年，年份 >= 当前年-4）
+	smartShortMaxMinute = 30 // 短片速看：片长 > 0 且 <= 30 分钟
+)
 
 // smartRule 描述一条内置规则。Key 出现在 URL 上，必须严格白名单匹配。
 type smartRule struct {
@@ -27,6 +35,11 @@ var smartRules = []smartRule{
 	{Key: "continue", Name: "继续观看", Description: "看到一半、还没看完的视频，按最近观看排序", StoreNeeded: true},
 	{Key: "favorites", Name: "我的收藏", Description: "所有已加星收藏的视频", StoreNeeded: true},
 	{Key: "tag", Name: "标签", Description: "带有指定标签的全部视频", StoreNeeded: true},
+	// 以下为内容属性 / 个人评价类规则：评分维度依赖 SQLite，年份/片长维度仅依赖内存元数据。
+	{Key: "top-rated", Name: "高分佳作", Description: "我打了 4 星及以上的视频，按评分降序", StoreNeeded: true},
+	{Key: "recent", Name: "近年新片", Description: "近 5 年内上映、且已填写年份的视频，按年份降序", StoreNeeded: false},
+	{Key: "short", Name: "短片速看", Description: "片长 30 分钟以内、且已填写片长的视频，按片长升序", StoreNeeded: false},
+	{Key: "top-rated-recent", Name: "高分新片", Description: "4 星及以上且近 5 年内上映的视频", StoreNeeded: true},
 }
 
 // smartRuleIndex 供 O(1) 白名单查找。
@@ -204,6 +217,105 @@ func (s *Server) collectSmartRule(ruleKey, tagName string, state videoState) []*
 			if set[v.ID] {
 				out = append(out, v)
 			}
+		}
+	case "top-rated":
+		// 个人评分 >= 4 星，按评分降序、同档按路径升序
+		type rated struct {
+			v     *media.Video
+			stars int
+		}
+		var cands []rated
+		for _, v := range all {
+			if rt, ok := state.Ratings[v.ID]; ok && rt.Stars >= smartTopRatedStars {
+				cands = append(cands, rated{v, rt.Stars})
+			}
+		}
+		sort.SliceStable(cands, func(i, j int) bool {
+			if cands[i].stars != cands[j].stars {
+				return cands[i].stars > cands[j].stars
+			}
+			return cands[i].v.RelPath < cands[j].v.RelPath
+		})
+		for _, c := range cands {
+			out = append(out, c.v)
+		}
+	case "recent":
+		// 近 5 年且年份可解析，按年份降序、同年按路径升序；无元数据/年份未知直接排除
+		minYear := time.Now().Year() - (smartRecentYears - 1)
+		type yearly struct {
+			v    *media.Video
+			year int
+		}
+		var cands []yearly
+		for _, v := range all {
+			md := s.library.Metadata(v.ID)
+			if y, ok := md.YearInt(); ok && y >= minYear {
+				cands = append(cands, yearly{v, y})
+			}
+		}
+		sort.SliceStable(cands, func(i, j int) bool {
+			if cands[i].year != cands[j].year {
+				return cands[i].year > cands[j].year
+			}
+			return cands[i].v.RelPath < cands[j].v.RelPath
+		})
+		for _, c := range cands {
+			out = append(out, c.v)
+		}
+	case "short":
+		// 片长 >0 且 <=30 分钟，按片长升序、同片长按路径升序；片长 0/缺失/负数排除
+		type brief struct {
+			v       *media.Video
+			runtime int
+		}
+		var cands []brief
+		for _, v := range all {
+			md := s.library.Metadata(v.ID)
+			if md != nil && md.Runtime > 0 && md.Runtime <= smartShortMaxMinute {
+				cands = append(cands, brief{v, md.Runtime})
+			}
+		}
+		sort.SliceStable(cands, func(i, j int) bool {
+			if cands[i].runtime != cands[j].runtime {
+				return cands[i].runtime < cands[j].runtime
+			}
+			return cands[i].v.RelPath < cands[j].v.RelPath
+		})
+		for _, c := range cands {
+			out = append(out, c.v)
+		}
+	case "top-rated-recent":
+		// AND 组合：个人评分 >=4 星 且 近 5 年有效年份；按评分降序、再年份降序、再路径
+		minYear := time.Now().Year() - (smartRecentYears - 1)
+		type combo struct {
+			v     *media.Video
+			stars int
+			year  int
+		}
+		var cands []combo
+		for _, v := range all {
+			rt, rated := state.Ratings[v.ID]
+			if !rated || rt.Stars < smartTopRatedStars {
+				continue
+			}
+			md := s.library.Metadata(v.ID)
+			y, ok := md.YearInt()
+			if !ok || y < minYear {
+				continue
+			}
+			cands = append(cands, combo{v, rt.Stars, y})
+		}
+		sort.SliceStable(cands, func(i, j int) bool {
+			if cands[i].stars != cands[j].stars {
+				return cands[i].stars > cands[j].stars
+			}
+			if cands[i].year != cands[j].year {
+				return cands[i].year > cands[j].year
+			}
+			return cands[i].v.RelPath < cands[j].v.RelPath
+		})
+		for _, c := range cands {
+			out = append(out, c.v)
 		}
 	}
 	return out

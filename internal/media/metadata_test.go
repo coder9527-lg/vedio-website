@@ -3,6 +3,7 @@ package media
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -293,4 +294,41 @@ func TestWatcherMetadataRefresh(t *testing.T) {
 		}
 	}
 	waitFor(t, 3*time.Second, func() bool { return lib.Metadata(id) == nil })
+}
+
+// TestMetadataYearInt 覆盖年份助手对各类字符串写法的解析、越界与 nil 兜底。
+func TestMetadataYearInt(t *testing.T) {
+	thisYear := time.Now().Year()
+	cases := []struct {
+		name  string
+		year  string
+		want  int
+		wantOK bool
+	}{
+		{"纯四位年份", "2021", 2021, true},
+		{"完整日期取前段", "2021-05-03", 2021, true},
+		{"带中文前后缀", "上映于2018年夏天", 2018, true},
+		{"带空白", "  2024  ", 2024, true},
+		{"来年档期待上限", strconv.Itoa(thisYear + 1), thisYear + 1, true},
+		{"空串", "", 0, false},
+		{"纯文字无数字", "未知年份", 0, false},
+		{"不足四位", "99", 0, false},
+		{"低于合理下界", "1899", 0, false},
+		{"超过来年上界", strconv.Itoa(thisYear + 2), 0, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			md := &Metadata{Year: tc.year}
+			got, ok := md.YearInt()
+			if ok != tc.wantOK || (ok && got != tc.want) {
+				t.Fatalf("YearInt() = (%d, %v)，期望 (%d, %v)", got, ok, tc.want, tc.wantOK)
+			}
+		})
+	}
+
+	// nil 接收者安全兜底，不应 panic
+	var nilMD *Metadata
+	if y, ok := nilMD.YearInt(); ok || y != 0 {
+		t.Fatalf("nil 元信息 YearInt 应返回 (0,false)，实际 (%d,%v)", y, ok)
+	}
 }

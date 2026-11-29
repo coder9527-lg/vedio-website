@@ -4,8 +4,10 @@ import (
 	"encoding/xml"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Metadata 是视频的刮削元信息（来自 NFO 文件、本地海报或在线刮削器）。
@@ -25,6 +27,29 @@ type Metadata struct {
 	BackdropPath string   `json:"backdropPath,omitempty"` // 背景图绝对路径（fanart）
 	Source       string   `json:"source,omitempty"`       // 元信息来源：nfo / tmdb
 	// PosterRel 是海报相对媒体根目录的路径，仅用于判断与去重，不直接对外暴露
+}
+
+// yearPattern 抓取年份字符串中首个连续 4 位数字，兼容 "2021"、"2021-05-03"、"2021 年" 等写法。
+var yearPattern = regexp.MustCompile(`\d{4}`)
+
+// 年份合理区间下界；上界取当前年份 +1，兼容已确定档期待来年上映的元信息。
+const minReasonableYear = 1900
+
+// YearInt 稳健解析 Metadata.Year：提取首个 4 位数字并校验是否落在合理区间。
+// 无法提取或越界时返回 ok=false，调用方按"年份未知"处理，不参与年份类规则。
+func (m *Metadata) YearInt() (year int, ok bool) {
+	if m == nil {
+		return 0, false
+	}
+	token := yearPattern.FindString(m.Year)
+	if token == "" {
+		return 0, false
+	}
+	y, err := strconv.Atoi(token)
+	if err != nil || y < minReasonableYear || y > time.Now().Year()+1 {
+		return 0, false
+	}
+	return y, true
 }
 
 // nfoMovie 对应 Kodi/Jellyfin 风格的 movie.nfo / <片名>.nfo 结构。
