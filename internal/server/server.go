@@ -28,6 +28,7 @@ type Server struct {
 	store         *store.Store       // nil 表示未启用持久化（播放进度/收藏不可用）
 	scraper       *media.Scraper     // nil 表示未启用 TMDB 在线刮削
 	bulkScraper   *media.BulkScraper // 全库批量刮削编排器，与 scraper 同时启用/关闭
+	dedup         *media.DedupScanner // 片库内容级重复与低质量检测（内存单任务，纯文件读取）
 	tmpl          *template.Template
 	authenticator *auth.Authenticator // nil 表示未开启访问密码
 	shareLimiter  *auth.FailLimiter   // 匿名分享提取码的按 IP+token 失败限流
@@ -48,6 +49,13 @@ type Server struct {
 // SetJobRegistry 注入后台任务状态注册表，须在 Handler 构建前调用；未注入时任务页安全降级为空态。
 func (s *Server) SetJobRegistry(r *jobstatus.Registry) {
 	s.jobs = r
+}
+
+// SetDedupFFProbe 注入 ffprobe 路径供片库低质量检测增强；缺失时任务内自动静默降级。
+func (s *Server) SetDedupFFProbe(bin string) {
+	if s.dedup != nil {
+		s.dedup.SetFFProbeBin(bin)
+	}
 }
 
 func New(library *media.Library, thumbs *media.Thumbnailer, transcoder *media.Transcoder, st *store.Store, authenticator *auth.Authenticator, scraper *media.Scraper, cookieSecure bool) (*Server, error) {
@@ -73,6 +81,9 @@ func New(library *media.Library, thumbs *media.Thumbnailer, transcoder *media.Tr
 	if scraper != nil {
 		srv.bulkScraper = media.NewBulkScraper(scraper, library)
 	}
+	// 片库检测不依赖外部配置即可构造；ffprobe 路径由装配层 SetFFProbeBin 注入，
+	// 缺失时在任务内 LookPath 失败并静默降级为纯大小基线。
+	srv.dedup = media.NewDedupScanner(library, "")
 	// 启动时评估是否进入多用户模式（老库可能已存在 users 记录）
 	srv.refreshMultiUser()
 	return srv, nil
@@ -162,6 +173,9 @@ func (s *Server) Handler() http.Handler {
 	// 全库批量刮削：POST 启动（202/409/503），GET 轮询进度，均需 metadata.edit
 	mux.HandleFunc("POST /api/v1/scrape/bulk", s.requirePerm(auth.PermMetadataEdit, s.handleBulkScrapeStart))
 	mux.HandleFunc("GET /api/v1/scrape/bulk", s.requirePerm(auth.PermMetadataEdit, s.handleBulkScrapeStatus))
+	// 片库内容级重复与低质量检测：POST 启动（202/409）、GET 轮询，admin 专属（system.health）
+	mux.HandleFunc("POST /api/v1/library/dedup", s.requirePerm(auth.PermSystemHealth, s.handleDedupStart))
+	mux.HandleFunc("GET /api/v1/library/dedup", s.requirePerm(auth.PermSystemHealth, s.handleDedupStatus))
 
 	// 播放进度与收藏（仅在启用持久化时可用，否则返回 503）
 	mux.HandleFunc("GET /api/v1/progress", s.handleProgressList)

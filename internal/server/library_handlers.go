@@ -37,6 +37,9 @@ type libraryStorageData struct {
 	Exts       []libraryBucket
 	TopFiles   []*media.Video
 	Duplicates []duplicateView
+	// 内容级重复检测与低质量识别：从未检测时 Dedup 为零值空报告、DedupHasRun=false
+	Dedup       media.DedupStatus
+	DedupHasRun bool
 }
 
 // handleLibraryStorage 渲染片库存储分析页：目录/扩展名占用、大文件榜与疑似重复。
@@ -80,6 +83,10 @@ func (s *Server) handleLibraryStorage(w http.ResponseWriter, r *http.Request) {
 			Videos: g.Videos,
 		})
 	}
+
+	// 内存检测报告：纯只读快照，未检测时为空态，不触发任何 IO
+	data.Dedup = s.dedup.Status()
+	data.DedupHasRun = s.dedup.HasRun()
 
 	s.render(w, "library.html", data)
 }

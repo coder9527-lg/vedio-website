@@ -131,6 +131,54 @@ type ffprobeJSON struct {
 		} `json:"disposition"`
 		Tags map[string]string `json:"tags"`
 	} `json:"streams"`
+	Format struct {
+		Duration string `json:"duration"` // 容器级时长（秒，字符串），缺失为空
+	} `json:"format"`
+}
+
+// VideoMeta 是低质量检测需要的最小视频元数据：第一个视频流高度与容器时长。
+type VideoMeta struct {
+	Height   int     // 视频流像素高度，探测不到为 0
+	Duration float64 // 容器时长（秒），探测不到为 0
+}
+
+// ProbeVideoMeta 用 ffprobe 一次取首个视频流高度与容器级时长，供片库低质量判定使用。
+// 任一字段探测不到时该字段为 0；两者都拿不到时返回错误，由调用方静默降级。
+func ProbeVideoMeta(ffprobeBin, path string) (VideoMeta, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), ProbeTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, ffprobeBin,
+		"-v", "error",
+		"-select_streams", "v:0",
+		"-show_entries", "stream=height:format=duration",
+		"-of", "json",
+		path,
+	)
+	out, err := cmd.Output()
+	if err != nil {
+		return VideoMeta{}, err
+	}
+	var parsed ffprobeJSON
+	if err := json.Unmarshal(out, &parsed); err != nil {
+		return VideoMeta{}, err
+	}
+	var meta VideoMeta
+	for _, st := range parsed.Streams {
+		if st.Height > 0 {
+			meta.Height = st.Height
+			break
+		}
+	}
+	if parsed.Format.Duration != "" {
+		if d, perr := strconv.ParseFloat(strings.TrimSpace(parsed.Format.Duration), 64); perr == nil {
+			meta.Duration = d
+		}
+	}
+	if meta.Height == 0 && meta.Duration == 0 {
+		return meta, errors.New("ffprobe 未探测到有效视频流高度或时长")
+	}
+	return meta, nil
 }
 
 // ProbeVideoHeight 用 ffprobe 返回第一个视频流的像素高度，供 ABR 变体过滤（不放大源）。

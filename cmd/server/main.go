@@ -241,6 +241,8 @@ func main() {
 	}
 	// 注入后台任务注册表，供 /admin/jobs 页面与同源 JSON 接口只读聚合展示
 	srv.SetJobRegistry(jobs)
+	// 片库低质量检测复用现有 ffprobe 配置（FFPROBE_BIN），未安装时静默降级为大小基线
+	srv.SetDedupFFProbe(cfg.FFProbe)
 
 	httpServer := &http.Server{
 		Addr:              ":" + cfg.Port,

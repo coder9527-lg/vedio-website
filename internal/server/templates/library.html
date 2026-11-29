@@ -129,6 +129,158 @@
     </section>
 
     {{end}}
+
+    <!-- REQ-005 内容级重复检测与低质量识别：内存单任务，纯只读报告，不提供任何删除/移动操作 -->
+    <section class="dist-section" id="dedup-section" data-dedup-has-run="{{.DedupHasRun}}" data-dedup-running="{{.Dedup.Running}}">
+      <h2 class="shelf-title">内容级重复检测</h2>
+      <p class="hint">判定口径：大小预筛 → 头/中/尾固定块采样哈希 → 全文件 SHA-256 三级漏斗，可证明内容字节级一致；与上方「同名同大小」弱口径并存。本页仅出报告，不会删除或移动任何文件。</p>
+
+      <div class="dist-row">
+        <button type="button" class="btn-secondary" id="dedup-start" data-testid="dedup-start">开始检测</button>
+        <span class="dist-size" id="dedup-probe-note">
+          {{if .DedupHasRun}}{{if not .Dedup.ProbeUsed}}当前环境未启用 ffprobe，低质量仅按文件体积基线判定。{{end}}{{end}}
+        </span>
+      </div>
+
+      <!-- 从未检测空态 -->
+      <p class="empty" id="dedup-idle" data-testid="dedup-idle" {{if .DedupHasRun}}hidden{{end}}>尚未检测。点击「开始检测」对全库做一次只读扫描。</p>
+
+      <!-- 进度区 -->
+      <div id="dedup-progress" data-testid="dedup-progress" {{if not .Dedup.Running}}hidden{{end}}>
+        <p class="hint" id="dedup-progress-text" data-testid="dedup-progress-text">
+          {{if .Dedup.Running}}正在检测：{{.Dedup.Done}}/{{.Dedup.Total}} · 当前：{{.Dedup.Current}} · 阶段：{{.Dedup.Stage}}{{end}}
+        </p>
+      </div>
+
+      <!-- 结果区（SSR 首帧 + JS 轮询后重渲染） -->
+      <div id="dedup-result" data-testid="dedup-result" {{if and .DedupHasRun (not .Dedup.Running)}}{{else}}hidden{{end}}>
+        <p class="hint">
+          完成：重复组 {{len .Dedup.Groups}} 个 · 低质量文件 {{len .Dedup.LowQuality}} 个 · 读取失败 {{.Dedup.Failed}} 个
+          {{if .Dedup.LastErr}} · 最近错误：{{.Dedup.LastErr}}{{end}}
+        </p>
+
+        <h3 class="shelf-title" data-testid="dedup-groups-title">内容级重复组（SHA-256 一致）</h3>
+        {{if .Dedup.Groups}}
+        {{range .Dedup.Groups}}
+        <div class="stat-card" data-testid="dedup-group">
+          <p class="stat-label">
+            单文件 {{humanSize .Size}} · {{len .Videos}} 份 ·
+            <span data-testid="dedup-reclaim">可回收 ≈ {{humanSize .Reclaim}}（保留 1 份，清理其余 {{sub1 (len .Videos)}} 份）</span>
+          </p>
+          {{range .Videos}}
+          <div class="dist-row">
+            <a class="dist-name" href="/watch/{{.ID}}" title="{{.RelPath}}">{{.RelPath}}</a>
+            <span class="dist-bar"></span>
+            <span class="dist-size">{{humanSize .Size}}</span>
+          </div>
+          {{end}}
+        </div>
+        {{end}}
+        {{else}}
+        <p class="empty" data-testid="dedup-groups-empty">未发现内容字节级完全一致的重复视频。</p>
+        {{end}}
+
+        <h3 class="shelf-title" data-testid="dedup-lq-title">低质量可疑文件</h3>
+        {{if .Dedup.LowQuality}}
+        {{range .Dedup.LowQuality}}
+        <div class="dist-row" data-testid="dedup-lq-item">
+          <a class="dist-name" href="/watch/{{.Video.ID}}" title="{{.Video.RelPath}}">{{.Video.RelPath}}</a>
+          <span class="dist-bar"></span>
+          <span class="dist-size">
+            {{range .Reasons}}<span data-testid="dedup-reason" style="display:inline-block;margin-left:6px;padding:2px 8px;border:1px solid var(--border,#475569);border-radius:999px;font-size:12px;">{{.}}</span>{{end}}
+          </span>
+        </div>
+        {{end}}
+        {{else}}
+        <p class="empty" data-testid="dedup-lq-empty">未发现命中低质量规则的视频。</p>
+        {{end}}
+      </div>
+    </section>
+
+    <script>
+      (function () {
+        var startBtn = document.getElementById('dedup-start');
+        var idle = document.getElementById('dedup-idle');
+        var progress = document.getElementById('dedup-progress');
+        var progressText = document.getElementById('dedup-progress-text');
+        var result = document.getElementById('dedup-result');
+        var probeNote = document.getElementById('dedup-probe-note');
+        var timer = null;
+        var STAGE_LABEL = { sampling: '采样哈希', fullhash: '全量哈希', lowquality: '低质量判定' };
+
+        function humanSize(n) {
+          if (n < 1024) return n + ' B';
+          var units = ['KB', 'MB', 'GB', 'TB'];
+          var val = n / 1024, i = 0;
+          while (val >= 1024 && i < units.length - 1) { val = val / 1024; i++; }
+          return val.toFixed(1) + ' ' + units[i];
+        }
+
+        function setView(running, hasRun) {
+          startBtn.disabled = running;
+          startBtn.textContent = running ? '检测进行中…' : '开始检测';
+          idle.hidden = running || hasRun;
+          progress.hidden = !running;
+          result.hidden = running || !hasRun;
+        }
+
+        function renderProgress(st) {
+          var stage = STAGE_LABEL[st.stage] || st.stage || '';
+          progressText.textContent = '正在检测：' + st.done + '/' + st.total +
+            ' · 当前：' + (st.current || '') + ' · 阶段：' + stage +
+            ' · 失败：' + st.failed;
+        }
+
+        // 轮询到结束后整页刷新一次，复用服务端 SSR 结果与 humanSize 口径，避免重复实现完整渲染
+        function poll() {
+          fetch('/api/v1/library/dedup', { headers: { 'Accept': 'application/json' } })
+            .then(function (r) { return r.json(); })
+            .then(function (st) {
+              renderProgress(st);
+              if (!st.running) {
+                clearInterval(timer);
+                timer = null;
+                window.location.reload();
+              }
+            })
+            .catch(function () { /* 网络抖动保留轮询，下个周期重试 */ });
+        }
+
+        function beginPoll() {
+          if (timer) return;
+          timer = setInterval(poll, 1000);
+          poll();
+        }
+
+        startBtn.addEventListener('click', function () {
+          startBtn.disabled = true;
+          fetch('/api/v1/library/dedup', { method: 'POST' })
+            .then(function (r) {
+              if (r.status === 409) { return r.json(); }
+              if (!r.ok) { throw new Error('启动失败 ' + r.status); }
+              return r.json();
+            })
+            .then(function (st) {
+              setView(true, true);
+              renderProgress(st);
+              beginPoll();
+            })
+            .catch(function (e) {
+              startBtn.disabled = false;
+              alert(e.message || '检测启动失败');
+            });
+        });
+
+        // 首帧若任务已在运行（页面在检测期间打开/刷新），自动接入轮询
+        var section = document.getElementById('dedup-section');
+        if (section.getAttribute('data-dedup-running') === 'true') {
+          setView(true, true);
+          beginPoll();
+        } else {
+          setView(false, section.getAttribute('data-dedup-has-run') === 'true');
+        }
+      })();
+    </script>
   </main>
 </body>
 </html>
