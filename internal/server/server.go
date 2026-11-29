@@ -226,6 +226,9 @@ func (s *Server) Handler() http.Handler {
 	// 播放列表备份迁移：导出为 JSON 文件、从 JSON 新建导入（仅在启用持久化时可用，否则 503）
 	mux.HandleFunc("GET /api/v1/export/playlists.json", s.handleExportPlaylists)
 	mux.HandleFunc("POST /api/v1/import/playlists", s.requirePerm(auth.PermContentOrg, s.handleImportPlaylists))
+	// 个人数据全量备份与恢复（REQ-004）：导出仅认证，导入需 content.organize（pm/admin）；未启用持久化时 503
+	mux.HandleFunc("GET /api/v1/export/backup.json", s.handleExportBackup)
+	mux.HandleFunc("POST /api/v1/import/backup", s.requirePerm(auth.PermContentOrg, s.handleImportBackup))
 	// 数据健康检查：SQLite 孤儿记录体检与显式按表/一键清理（仅在启用持久化时可用，否则 503）
 	mux.HandleFunc("GET /data/health", s.requirePerm(auth.PermSystemHealth, s.handleDataHealthPage))
 	mux.HandleFunc("POST /api/v1/data-health/clean", s.requirePerm(auth.PermSystemHealth, s.handleDataHealthClean))

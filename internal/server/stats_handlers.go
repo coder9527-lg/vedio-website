@@ -44,7 +44,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		StoreOn:  s.storeEnabled(),
 	}
 	if !s.storeEnabled() {
-		s.render(w, "stats.html", data)
+		s.renderWithUser(w, r, "stats.html", &data)
 		return
 	}
 
@@ -59,7 +59,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	data.CompletedCards = s.buildStatsShelf(s.completedProgressIDs())
 	data.Genres, data.Years = s.buildDistribution()
 
-	s.render(w, "stats.html", data)
+	s.renderWithUser(w, r, "stats.html", &data)
 }
 
 // recentProgressIDs 取最近观看的进度记录，悬空视频由 buildStatsShelf 跳过。

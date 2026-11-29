@@ -55,6 +55,24 @@
       <a class="btn-secondary export-csv-btn" href="/api/v1/export/progress.csv" download>⬇ 导出观影数据 (CSV)</a>
     </div>
 
+    <section class="backup-panel" aria-label="数据备份与恢复">
+      <h2 class="shelf-title">数据备份与恢复</h2>
+      <p class="backup-desc">
+        备份包含播放进度、观影历史、评分、收藏、稍后再看、标签、播放列表、跳过设置、书签与追剧订阅共 10 类个人数据；
+        不含账号与分享外链。恢复会以备份文件为准<strong>覆盖</strong>本机现有数据（播放列表除外，仅新建不覆盖），操作前请先导出留存。
+      </p>
+      <div class="backup-actions">
+        <a class="btn-secondary backup-export-btn" href="/api/v1/export/backup.json" download>⬇ 下载全量备份 (JSON)</a>
+        {{if .CurrentUser.Can "content.organize"}}
+        <button type="button" class="btn-secondary backup-import-btn" id="backup-import-btn">⬆ 从备份恢复</button>
+        <input type="file" id="backup-import-file" accept="application/json,.json" hidden>
+        {{else}}
+        <span class="backup-no-perm" title="仅管理员与整理者可执行恢复">恢复需整理者权限</span>
+        {{end}}
+      </div>
+      <p class="backup-result" id="backup-result" role="status" aria-live="polite"></p>
+    </section>
+
     <section class="stats-grid" aria-label="观影概览">
       <div class="stat-card">
         <p class="stat-label">总观看时长</p>
@@ -175,5 +193,50 @@
 
     {{end}}
   </main>
+
+  <script>
+    // 全量备份恢复：隐藏 file input + FormData，二次确认覆盖风险，结果就地提示
+    (function () {
+      var btn = document.getElementById('backup-import-btn');
+      var fileInput = document.getElementById('backup-import-file');
+      var result = document.getElementById('backup-result');
+      if (!btn || !fileInput) return;
+
+      function setResult(text, isError) {
+        if (!result) return;
+        result.textContent = text;
+        result.className = 'backup-result' + (isError ? ' backup-result-error' : ' backup-result-ok');
+      }
+
+      btn.addEventListener('click', function () { fileInput.click(); });
+      fileInput.addEventListener('change', async function () {
+        var file = fileInput.files && fileInput.files[0];
+        fileInput.value = ''; // 清空选择，允许重复导入同一个文件
+        if (!file) return;
+        if (!confirm('恢复将以备份文件为准覆盖本机现有进度、评分、收藏、标签、书签等数据（播放列表仅新建不覆盖）。此操作不可撤销，确认继续？')) {
+          return;
+        }
+        setResult('正在恢复…', false);
+        var fd = new FormData();
+        fd.append('file', file); // 不手动设 Content-Type，浏览器自动带 multipart boundary
+        try {
+          var res = await fetch('/api/v1/import/backup', { method: 'POST', body: fd });
+          var payload = await res.json().catch(function () { return null; });
+          if (!res.ok) {
+            throw new Error(payload && payload.error ? payload.error : ('HTTP ' + res.status));
+          }
+          var r = payload.restored || {};
+          var pl = payload.playlists || {};
+          setResult('恢复完成：进度 ' + (r.progress || 0) + '、观影历史 ' + (r.watchEvents || 0) +
+            '、收藏 ' + (r.favorites || 0) + '、评分 ' + (r.ratings || 0) + '、标签 ' + (r.tags || 0) +
+            '、书签 ' + (r.bookmarks || 0) + '、跳过设置 ' + (r.skipSettings || 0) +
+            '、追剧订阅 ' + (r.showSubscriptions || 0) + '；新建播放列表 ' + (pl.created || 0) +
+            '；悬空跳过 ' + ((r.skippedItems || 0) + (pl.skippedItems || 0)) + ' 条。', false);
+        } catch (err) {
+          setResult('恢复失败：' + err.message, true);
+        }
+      });
+    })();
+  </script>
 </body>
 </html>

@@ -59,6 +59,24 @@ func scanSkipSetting(scanner interface{ Scan(...any) error }) (SkipSetting, erro
 	return out, nil
 }
 
+// ListSkipSettings 返回全部视频的跳过设置，供全量备份使用；空表返回空切片。
+func (s *Store) ListSkipSettings() ([]SkipSetting, error) {
+	rows, err := s.db.Query(`SELECT ` + skipColumns + ` FROM skip_settings ORDER BY video_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]SkipSetting, 0)
+	for rows.Next() {
+		item, err := scanSkipSetting(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
 // GetSkipSetting 查询单个视频的跳过设置，无记录时返回 (nil, nil)，与 GetProgress 同契约。
 func (s *Store) GetSkipSetting(videoID string) (*SkipSetting, error) {
 	row := s.db.QueryRow(

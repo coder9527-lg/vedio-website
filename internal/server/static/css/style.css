@@ -1777,6 +1777,24 @@ a.smart-rule-card { color: inherit; text-decoration: none; justify-content: spac
 .export-row { display: flex; justify-content: flex-end; margin-bottom: 14px; }
 .export-csv-btn { text-decoration: none; white-space: nowrap; border: 1px solid var(--border); }
 
+/* REQ-004 数据备份与恢复区块 */
+.backup-panel {
+  margin: 8px 0 24px;
+  padding: 18px 20px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card-bg);
+}
+.backup-panel .shelf-title { margin-top: 0; }
+.backup-desc { color: var(--muted); font-size: 14px; line-height: 1.7; margin: 8px 0 14px; }
+.backup-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.backup-export-btn { text-decoration: none; white-space: nowrap; border: 1px solid var(--border); }
+.backup-import-btn { white-space: nowrap; }
+.backup-no-perm { color: var(--muted); font-size: 13px; }
+.backup-result { margin: 12px 0 0; font-size: 14px; line-height: 1.6; min-height: 1.2em; }
+.backup-result-ok { color: #16a34a; }
+.backup-result-error { color: #dc2626; }
+
 /* 主题切换：header 内图标按钮，三档循环（跟随系统/浅色/深色） */
 .theme-toggle {
   width: 38px;
