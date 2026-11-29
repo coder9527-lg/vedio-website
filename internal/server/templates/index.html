@@ -131,6 +131,9 @@
           <!-- 新片时间线：按文件入库时间分组，不依赖 SQLite，常驻显示 -->
           <a class="nav-dropdown-item" role="menuitem" href="/new">🆕 新片时间线</a>
           {{if .StoreOn}}
+          <a class="nav-dropdown-item" role="menuitem" href="/notifications" data-notif-entry>
+            🔔 通知中心<span class="notif-nav-badge" data-notif-badge hidden>0</span>
+          </a>
           <a class="nav-dropdown-item" role="menuitem" href="/stats">📊 观影统计</a>
           <a class="nav-dropdown-item" role="menuitem" href="/review">🎬 年度回顾</a>
           <a class="nav-dropdown-item" role="menuitem" href="/history">🕘 观看历史</a>
@@ -1250,5 +1253,40 @@
       location.href = btn.dataset.detailHref;
     });
   </script>
+
+  <!-- 通知角标：SSR 注入全部通知 ID，前端仅按本地已读集合计算未读数，不产生额外请求 -->
+  {{if .StoreOn}}
+  <script type="application/json" id="home-notif-ids">{{.NotifIDsJSON}}</script>
+  <style>
+    .notif-nav-badge {
+      display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 6px;
+      border-radius: 999px; font-size: 11px; font-weight: 700; line-height: 16px;
+      color: #fff; background: #e11d48; text-align: center;
+    }
+    .notif-nav-badge[hidden] { display: none; }
+  </style>
+  <script>
+    (function () {
+      var badge = document.querySelector('[data-notif-badge]');
+      var idsEl = document.getElementById('home-notif-ids');
+      if (!badge || !idsEl) return;
+      var ids = [];
+      try { ids = JSON.parse(idsEl.textContent || '[]'); } catch (e) { ids = []; }
+      var readMap = {};
+      try {
+        var raw = localStorage.getItem('vw:notif-read');
+        if (raw) {
+          var arr = JSON.parse(raw);
+          if (Array.isArray(arr)) arr.forEach(function (id) { if (typeof id === 'string') readMap[id] = true; });
+        }
+      } catch (e) { readMap = {}; }
+      var unread = ids.filter(function (id) { return !readMap[id]; }).length;
+      if (unread > 0) {
+        badge.textContent = unread > 99 ? '99+' : String(unread);
+        badge.hidden = false;
+      }
+    })();
+  </script>
+  {{end}}
 </body>
 </html>

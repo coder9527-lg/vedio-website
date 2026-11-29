@@ -54,6 +54,9 @@ type indexData struct {
 	// 首页横向行（仅默认视图、无搜索/筛选时填充）：继续观看与最近加入
 	ContinueCards []shelfCard
 	RecentCards   []shelfCard
+
+	// 通知中心全部通知稳定 ID 的 JSON 文本（仅 StoreOn 时填充），供导航角标按本地已读计算未读数
+	NotifIDsJSON string
 }
 
 // shelfCard 是首页横向行（继续观看/最近加入）的单张卡片数据。
@@ -168,6 +171,15 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	if s.storeEnabled() && view == "all" && typeFilter == "all" && keyword == "" && sortVal == "" && genre == "" && tag == "" {
 		data.ContinueCards = s.buildContinueShelf()
 		data.RecentCards = s.buildRecentShelf()
+	}
+	// 导航通知角标：实时聚合通知 ID 注入内联 JSON，前端仅按本地已读比对，不产生额外请求
+	if s.storeEnabled() {
+		if bundle, err := s.buildNotifications(time.Now()); err == nil {
+			data.NotifIDsJSON = encodeStringArray(bundle.AllIDs())
+		} else {
+			log.Printf("装配通知角标失败: %v", err)
+			data.NotifIDsJSON = "[]"
+		}
 	}
 	s.renderWithUser(w, r, "index.html", &data)
 }

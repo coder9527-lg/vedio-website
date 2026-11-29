@@ -24,10 +24,10 @@ var assets embed.FS
 type Server struct {
 	library       *media.Library
 	thumbs        *media.Thumbnailer
-	transcoder    *media.Transcoder  // nil 表示未启用 HLS 在线转码
-	store         *store.Store       // nil 表示未启用持久化（播放进度/收藏不可用）
-	scraper       *media.Scraper     // nil 表示未启用 TMDB 在线刮削
-	bulkScraper   *media.BulkScraper // 全库批量刮削编排器，与 scraper 同时启用/关闭
+	transcoder    *media.Transcoder   // nil 表示未启用 HLS 在线转码
+	store         *store.Store        // nil 表示未启用持久化（播放进度/收藏不可用）
+	scraper       *media.Scraper      // nil 表示未启用 TMDB 在线刮削
+	bulkScraper   *media.BulkScraper  // 全库批量刮削编排器，与 scraper 同时启用/关闭
 	dedup         *media.DedupScanner // 片库内容级重复与低质量检测（内存单任务，纯文件读取）
 	tmpl          *template.Template
 	authenticator *auth.Authenticator // nil 表示未开启访问密码
@@ -144,6 +144,9 @@ func (s *Server) Handler() http.Handler {
 	// 我的高分：个人 4 星及以上评分的智能视图
 	mux.HandleFunc("GET /my-ratings", s.handleHighRatedPage)
 	mux.HandleFunc("GET /new", s.handleNewArrivals)
+	// 站内通知中心：只读实时聚合（新片/追剧更新/续播），不挂 requirePerm，受全局 requireAuth 保护
+	mux.HandleFunc("GET /notifications", s.handleNotificationsPage)
+	mux.HandleFunc("GET /api/v1/notifications", s.handleNotificationsAPI)
 	mux.HandleFunc("GET /random", s.handleRandom)
 	mux.HandleFunc("GET /bookmarks", s.handleBookmarksPage)
 	mux.HandleFunc("GET /review", s.handleReview)

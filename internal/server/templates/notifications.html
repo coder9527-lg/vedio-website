@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{.Title}}</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+  <!-- 防闪烁：首帧绘制前按本地偏好写好 data-theme，与 theme.js 共用 vw:theme 约定 -->
+  <script>
+    (function () {
+      try {
+        var m = localStorage.getItem('vw:theme');
+        if (m !== 'light' && m !== 'dark') m = 'system';
+        var t = m === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : m;
+        document.documentElement.setAttribute('data-theme', t);
+      } catch (e) {
+        document.documentElement.setAttribute('data-theme', 'dark');
+      }
+    })();
+  </script>
+  <script src="/static/js/theme.js" defer></script>
+  <!-- PWA：可安装到主屏，静默依赖浏览器自带安装入口 -->
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <meta name="theme-color" content="#0f172a">
+  <link rel="apple-touch-icon" href="/static/icon.svg">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="视频库">
+  <script src="/static/js/pwa.js" defer></script>
+  <!-- 通知中心仅本页使用的角标/未读样式：内联避免新增静态 CSS（SW 维持 v14） -->
+  <style>
+    .notif-section { margin-bottom: 28px; }
+    .notif-section-head { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; }
+    .notif-section-head h2 { margin: 0; font-size: 18px; }
+    .notif-badge {
+      min-width: 20px; padding: 1px 8px; border-radius: 999px;
+      font-size: 12px; font-weight: 600; line-height: 1.5;
+      color: #fff; background: #e11d48; text-align: center;
+    }
+    .notif-dot {
+      display: inline-block; width: 9px; height: 9px; margin-right: 8px;
+      border-radius: 50%; background: #e11d48; flex: none;
+    }
+    .notif-row.is-read .notif-dot { background: transparent; }
+    .notif-row.is-read .notif-name { font-weight: 400; opacity: .72; }
+    .notif-toolbar { display: flex; justify-content: flex-end; margin-bottom: 12px; }
+    .notif-empty-hint { color: var(--muted); font-size: 13px; }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <h1><a href="/" class="back-link">← 返回视频库</a></h1>
+    <div class="header-actions">
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换主题">🌓</button>
+      {{if .AuthEnabled}}
+      <form method="post" action="/logout" class="inline-form">
+        <button type="submit" class="btn-secondary">退出登录</button>
+      </form>
+      {{end}}
+    </div>
+  </header>
+
+  <main class="container">
+    <h2 class="stats-heading">🔔 通知中心
+      <span class="wl-count" data-notif-total>{{.Bundle.Total}}</span>
+    </h2>
+    <p class="hint wl-hint">实时汇总新片入库、追剧新集与看到一半的视频；已读状态仅保存在本设备浏览器。</p>
+
+    {{if eq .Bundle.Total 0}}
+    <div class="empty" data-notif-empty>
+      <p>暂无新通知。</p>
+      <p class="hint">新片入库、追剧更新或出现未看完的视频时，会自动汇总到这里。</p>
+    </div>
+    {{else}}
+    <div class="notif-toolbar" data-notif-toolbar>
+      <button type="button" class="btn-secondary" data-notif-mark-all>全部标记已读</button>
+    </div>
+
+    <!-- 分区一：新片入库（纯文件系统数据，零数据库模式仍渲染） -->
+    {{if .Bundle.NewArrivals}}
+    <section class="notif-section" data-notif-section="new">
+      <div class="notif-section-head">
+        <h2>🆕 新片入库</h2>
+        <span class="notif-badge" data-notif-section-count>{{len .Bundle.NewArrivals}}</span>
+      </div>
+      <div class="ct-list">
+        {{range .Bundle.NewArrivals}}
+        <div class="ct-row notif-row" data-notif-item data-notif-id="{{.ID}}">
+          <a class="ct-row-main" href="{{.URL}}" data-notif-link>
+            <span class="notif-dot" aria-hidden="true"></span>
+            <span class="ct-row-body">
+              <span class="ct-row-name notif-name" title="{{.Subtitle}}">{{.Title}}</span>
+              <span class="ct-row-meta"><span>{{.Subtitle}}</span></span>
+            </span>
+          </a>
+        </div>
+        {{end}}
+      </div>
+    </section>
+    {{end}}
+
+    <!-- 分区二：追剧新集（依赖 SQLite，零数据库模式不渲染） -->
+    {{if .Bundle.ShowUpdates}}
+    <section class="notif-section" data-notif-section="show">
+      <div class="notif-section-head">
+        <h2>📺 追剧新集</h2>
+        <span class="notif-badge" data-notif-section-count>{{len .Bundle.ShowUpdates}}</span>
+      </div>
+      <div class="ct-list">
+        {{range .Bundle.ShowUpdates}}
+        <div class="ct-row notif-row" data-notif-item data-notif-id="{{.ID}}">
+          <a class="ct-row-main" href="{{.URL}}" data-notif-link>
+            <span class="notif-dot" aria-hidden="true"></span>
+            <span class="ct-row-body">
+              <span class="ct-row-name notif-name">{{.Title}}</span>
+              <span class="ct-row-meta"><span class="notif-empty-hint">{{.Subtitle}}</span></span>
+            </span>
+          </a>
+        </div>
+        {{end}}
+      </div>
+    </section>
+    {{end}}
+
+    <!-- 分区三：续播未看完（依赖 SQLite，零数据库模式不渲染） -->
+    {{if .Bundle.Continue}}
+    <section class="notif-section" data-notif-section="continue">
+      <div class="notif-section-head">
+        <h2>⏯️ 续播未看完</h2>
+        <span class="notif-badge" data-notif-section-count>{{len .Bundle.Continue}}</span>
+      </div>
+      <div class="ct-list">
+        {{range .Bundle.Continue}}
+        <div class="ct-row notif-row" data-notif-item data-notif-id="{{.ID}}">
+          <a class="ct-row-main" href="{{.URL}}" data-notif-link>
+            <span class="notif-dot" aria-hidden="true"></span>
+            <span class="ct-row-body">
+              <span class="ct-row-name notif-name">{{.Title}}</span>
+              <span class="ct-row-meta">
+                <span class="notif-empty-hint">{{.Subtitle}} · {{.LastSeen}}观看</span>
+              </span>
+            </span>
+          </a>
+        </div>
+        {{end}}
+      </div>
+    </section>
+    {{end}}
+
+    {{if not .StoreOn}}
+    <div class="empty">
+      <p>追剧新集与续播提醒需要持久化支持。</p>
+      <p class="hint">配置 <code>DB_PATH</code> 启用 SQLite 后，这里会额外汇总追剧更新与看到一半的视频。</p>
+    </div>
+    {{end}}
+    {{end}}
+  </main>
+
+  <footer class="site-footer">
+    <span>vedio-website · Go + Docker · NAS 视频站</span>
+  </footer>
+
+  <!-- 本页全部通知稳定 ID（SSR 注入），供本地已读比对，无需额外请求 -->
+  <script type="application/json" id="notif-ids" data-notif-ids>{{.NotifIDsJSON}}</script>
+  <script>
+    (function () {
+      var STORE_KEY = 'vw:notif-read';
+      var READ_CAP = 500; // 本地已读 ID 上限，超出按最早写入惰性截断，防止无限膨胀
+      var idsEl = document.getElementById('notif-ids');
+      var items = Array.prototype.slice.call(document.querySelectorAll('[data-notif-item]'));
+      if (!idsEl || items.length === 0) return;
+
+      // 容错读取：损坏 JSON / 非数组一律回退空集合，不抛错影响页面
+      function loadRead() {
+        try {
+          var raw = localStorage.getItem(STORE_KEY);
+          if (!raw) return {};
+          var arr = JSON.parse(raw);
+          if (!Array.isArray(arr)) return {};
+          var map = {};
+          arr.forEach(function (id) { if (typeof id === 'string') map[id] = true; });
+          return map;
+        } catch (e) {
+          return {};
+        }
+      }
+
+      // 容错写入：去重并套上限，localStorage 不可用（隐私模式/被禁）时静默降级
+      function persistRead(map) {
+        try {
+          var arr = Object.keys(map);
+          if (arr.length > READ_CAP) arr = arr.slice(arr.length - READ_CAP);
+          localStorage.setItem(STORE_KEY, JSON.stringify(arr));
+        } catch (e) { /* 忽略：退化为本次会话内标记 */ }
+      }
+
+      var readMap = loadRead();
+      var currentIDs = [];
+      try { currentIDs = JSON.parse(idsEl.textContent || '[]'); } catch (e) { currentIDs = []; }
+
+      function applyUnread() {
+        var unread = 0;
+        items.forEach(function (row) {
+          var id = row.getAttribute('data-notif-id');
+          var isRead = !!readMap[id];
+          row.classList.toggle('is-read', isRead);
+          if (isRead) {
+            row.removeAttribute('data-notif-unread');
+          } else {
+            row.setAttribute('data-notif-unread', '');
+            unread++;
+          }
+        });
+        return unread;
+      }
+
+      function markRead(id) {
+        readMap[id] = true;
+        persistRead(readMap);
+        applyUnread();
+      }
+
+      applyUnread();
+
+      // 单条点开：先写已读再放行跳转（a 标签默认行为）
+      document.addEventListener('click', function (e) {
+        var link = e.target.closest('[data-notif-link]');
+        if (!link) return;
+        var row = link.closest('[data-notif-item]');
+        if (row) markRead(row.getAttribute('data-notif-id'));
+      });
+
+      // 全部标记已读：一次性写入当前页面所有通知 ID
+      var markAll = document.querySelector('[data-notif-mark-all]');
+      if (markAll) {
+        markAll.addEventListener('click', function () {
+          currentIDs.forEach(function (id) { readMap[id] = true; });
+          persistRead(readMap);
+          applyUnread();
+        });
+      }
+    })();
+  </script>
+</body>
+</html>
