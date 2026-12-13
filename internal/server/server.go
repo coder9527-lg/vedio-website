@@ -121,6 +121,8 @@ func (s *Server) Handler() http.Handler {
 	// 演员/导演聚合页：名字经路径变量传入，模板侧用 personURL 做路径转义
 	mux.HandleFunc("GET /person/{name}", s.handlePerson)
 	mux.HandleFunc("GET /stats", s.handleStats)
+	// 标签总览：只读标签云与按标签统计，结果浏览复用 /smart/tag?name=（依赖 SQLite）
+	mux.HandleFunc("GET /tags", s.handleTagsPage)
 	// 片库存储分析：admin 专属（system.health），纯内存聚合不依赖 SQLite
 	mux.HandleFunc("GET /library/storage", s.requirePerm(auth.PermSystemHealth, s.handleLibraryStorage))
 	// 缓存健康检查与孤儿清理：admin 专属（system.health），纯文件扫描不依赖 SQLite
