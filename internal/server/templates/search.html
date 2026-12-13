@@ -52,8 +52,8 @@
       </div>
     </form>
 
-    {{if .Query}}
-    <!-- 筛选条：仅有关键字时出现；排序表单带上当前筛选快照，切换排序不丢条件 -->
+    {{if .ShowFilters}}
+    <!-- 筛选条：有关键字或任一高级条件时出现；表单带上当前条件快照，切换任一条件不丢其他条件 -->
     <form class="toolbar" method="get" action="/search">
       <input type="hidden" name="q" value="{{.Query}}">
       <input type="hidden" name="type" value="{{.Type}}">
@@ -88,23 +88,74 @@
     {{if .StoreOn}}
     <nav class="view-tabs genre-tabs tag-tabs-row" aria-label="用户标签筛选">
       <div class="tag-chips">
-        <a href="{{searchURL .Params "tag" ""}}" class="tab tab-chip tag-chip {{if eq .Tag ""}}active{{end}}">全部标签</a>
+        <a href="{{searchURL .Params "tag" "" "tags" ""}}" class="tab tab-chip tag-chip {{if and (eq .Tag "") (not .SelectedTags)}}active{{end}}">全部标签</a>
         {{range .Tags}}
-        <a href="{{searchURL $.Params "tag" .Name}}"
+        <a href="{{searchURL $.Params "tag" .Name "tags" ""}}"
            class="tab tab-chip tag-chip {{if eq $.Tag .Name}}active{{end}}">{{.Name}}<span class="tag-chip-count">{{.VideoCount}}</span></a>
         {{end}}
       </div>
     </nav>
     {{end}}
+
+    <!-- REQ-009 高级筛选：评分/年份/片长区间 + 多标签 AND，纯 GET 表单，切换条件互相保持 -->
+    <form class="toolbar advanced-filters" method="get" action="/search" data-search-advanced
+          {{if gt .AdvancedCount 0}}data-advanced-active="{{.AdvancedCount}}"{{end}}>
+      <input type="hidden" name="q" value="{{.Query}}">
+      <input type="hidden" name="sort" value="{{.Sort}}">
+      <input type="hidden" name="type" value="{{.Type}}">
+      <input type="hidden" name="genre" value="{{.Genre}}">
+      {{if not .SelectedTags}}<input type="hidden" name="tag" value="{{.Tag}}">{{end}}
+      {{if .StoreOn}}
+      <label class="sort-box" data-filter="stars">评分
+        <select name="starFrom">
+          <option value="">不限</option>
+          <option value="1" {{if eq .StarFrom 1}}selected{{end}}>1 星及以上</option>
+          <option value="2" {{if eq .StarFrom 2}}selected{{end}}>2 星及以上</option>
+          <option value="3" {{if eq .StarFrom 3}}selected{{end}}>3 星及以上</option>
+          <option value="4" {{if eq .StarFrom 4}}selected{{end}}>4 星及以上</option>
+          <option value="5" {{if eq .StarFrom 5}}selected{{end}}>5 星</option>
+        </select>
+      </label>
+      {{end}}
+      <label class="sort-box" data-filter="year">年份
+        <input type="number" name="yearFrom" value="{{if gt .YearFrom 0}}{{.YearFrom}}{{end}}" min="1900" max="2100" placeholder="起" aria-label="起始年份">
+        <span class="hint">–</span>
+        <input type="number" name="yearTo" value="{{if gt .YearTo 0}}{{.YearTo}}{{end}}" min="1900" max="2100" placeholder="止" aria-label="截止年份">
+      </label>
+      <label class="sort-box" data-filter="runtime">片长(分钟)
+        <input type="number" name="minRuntime" value="{{if gt .MinRuntime 0}}{{.MinRuntime}}{{end}}" min="1" max="1440" placeholder="起" aria-label="最短片长">
+        <span class="hint">–</span>
+        <input type="number" name="maxRuntime" value="{{if gt .MaxRuntime 0}}{{.MaxRuntime}}{{end}}" min="1" max="1440" placeholder="止" aria-label="最长片长">
+      </label>
+      {{if and .StoreOn .Tags}}
+      <div class="tag-chips" data-filter="tags" aria-label="标签组合筛选">
+        {{range .Tags}}
+        <label class="tag-chip">
+          <input type="checkbox" name="tags" value="{{.Name}}" {{if index $.SelectedTagSet .Name}}checked{{end}}>
+          {{.Name}}
+        </label>
+        {{end}}
+      </div>
+      {{end}}
+      <button type="submit" class="btn-secondary">应用筛选</button>
+      {{if gt .AdvancedCount 0}}
+      <a class="clear-search" href="{{searchURL .Params "starFrom" "" "yearFrom" "" "yearTo" "" "minRuntime" "" "maxRuntime" "" "tags" ""}}" data-advanced-clear>清除高级条件</a>
+      <span class="hint" data-advanced-summary>已应用 {{.AdvancedCount}} 个高级条件</span>
+      {{end}}
+    </form>
     {{end}}
 
-    {{if not .Query}}
+    {{if not .ShowFilters}}
     <div class="empty">
       <p>输入关键字开始搜索。</p>
-      <p class="hint">支持匹配刮削片名、原名、演员、导演、类型，以及文件名与路径。</p>
+      <p class="hint">支持匹配刮削片名、原名、演员、导演、类型，以及文件名与路径；也可只用高级条件筛全库。</p>
     </div>
     {{else if .Videos}}
+    {{if .Query}}
     <p class="count">找到 {{.Count}} 个与「{{.Query}}」匹配的视频</p>
+    {{else}}
+    <p class="count" data-advanced-count>找到 {{.Count}} 个符合条件的视频</p>
+    {{end}}
     <div class="video-grid">
       {{range .Videos}}
       {{$v := .}}
@@ -154,10 +205,17 @@
       {{end}}
     </div>
     {{else}}
-    <div class="empty">
+    {{if .Query}}
+    <div class="empty" data-search-empty>
       <p>没有找到与「{{.Query}}」匹配的视频。</p>
       <p class="hint">换个关键字试试，支持片名、演员、导演、类型与文件名。</p>
     </div>
+    {{else}}
+    <div class="empty" data-search-empty>
+      <p>没有符合当前筛选条件的视频。</p>
+      <p class="hint">放宽评分、年份或片长区间，或取消部分标签再试。</p>
+    </div>
+    {{end}}
     {{end}}
   </main>
 
