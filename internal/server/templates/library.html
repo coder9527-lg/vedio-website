@@ -96,6 +96,42 @@
       {{end}}
     </section>
 
+    <!-- REQ-012：按年份占用（「未知」固定置末） -->
+    <section class="dist-section" aria-label="按年份占用" data-storage-years>
+      <h2 class="shelf-title">按年份占用</h2>
+      {{range .Years}}
+      <div class="dist-row" data-year-row data-year="{{.Name}}">
+        <span class="dist-name" title="{{.Name}}">{{.Name}}</span>
+        <span class="dist-bar"><span class="dist-fill" style="width: {{.Percent}}%"></span></span>
+        <span class="dist-size">{{humanSize .Size}} · {{.Count}} 个</span>
+      </div>
+      {{end}}
+    </section>
+
+    <!-- REQ-012：按主类型占用（多类型只取第一个，「未分类」固定置末） -->
+    <section class="dist-section" aria-label="按类型占用" data-storage-genres>
+      <h2 class="shelf-title">按类型占用</h2>
+      {{range .Genres}}
+      <div class="dist-row" data-genre-row data-genre="{{.Name}}">
+        <span class="dist-name" title="{{.Name}}">{{.Name}}</span>
+        <span class="dist-bar"><span class="dist-fill" style="width: {{.Percent}}%"></span></span>
+        <span class="dist-size">{{humanSize .Size}} · {{.Count}} 个</span>
+      </div>
+      {{end}}
+    </section>
+
+    <!-- REQ-012：占用最大的目录 Top（完整父目录路径，不再合并到一级目录） -->
+    <section class="dist-section" aria-label="目录层级占用 Top" data-storage-deepdirs>
+      <h2 class="shelf-title">目录层级占用 Top {{len .DeepDirs}}</h2>
+      {{range .DeepDirs}}
+      <div class="dist-row" data-dir-row data-dir="{{.Name}}">
+        <span class="dist-name" title="{{.Name}}">{{.Name}}</span>
+        <span class="dist-bar"><span class="dist-fill" style="width: {{.Percent}}%"></span></span>
+        <span class="dist-size">{{humanSize .Size}} · {{.Count}} 个</span>
+      </div>
+      {{end}}
+    </section>
+
     <section class="dist-section" aria-label="大文件排行">
       <h2 class="shelf-title">大文件 Top {{len .TopFiles}}</h2>
       {{range .TopFiles}}

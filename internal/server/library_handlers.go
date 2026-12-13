@@ -35,6 +35,10 @@ type libraryStorageData struct {
 	DirCount   int
 	Dirs       []libraryBucket
 	Exts       []libraryBucket
+	// REQ-012 内容维度：按年份 / 主类型 / 完整父目录的容量分布
+	Years      []libraryBucket
+	Genres     []libraryBucket
+	DeepDirs   []libraryBucket
 	TopFiles   []*media.Video
 	Duplicates []duplicateView
 	// 内容级重复检测与低质量识别：从未检测时 Dedup 为零值空报告、DedupHasRun=false
@@ -53,6 +57,9 @@ func (s *Server) handleLibraryStorage(w http.ResponseWriter, r *http.Request) {
 		DirCount:   stats.DirCount,
 		Dirs:       make([]libraryBucket, 0, len(stats.Dirs)),
 		Exts:       make([]libraryBucket, 0, len(stats.Exts)),
+		Years:      make([]libraryBucket, 0, len(stats.Years)),
+		Genres:     make([]libraryBucket, 0, len(stats.Genres)),
+		DeepDirs:   make([]libraryBucket, 0, len(stats.DeepDirs)),
 		TopFiles:   s.library.Query(media.Query{Sort: "size", Limit: libraryTopFiles}),
 		Duplicates: make([]duplicateView, 0, len(stats.Duplicates)),
 	}
@@ -74,6 +81,9 @@ func (s *Server) handleLibraryStorage(w http.ResponseWriter, r *http.Request) {
 	}
 	data.Dirs = toBuckets(stats.Dirs)
 	data.Exts = toBuckets(stats.Exts)
+	data.Years = toBuckets(stats.Years)
+	data.Genres = toBuckets(stats.Genres)
+	data.DeepDirs = toBuckets(stats.DeepDirs)
 
 	for _, g := range stats.Duplicates {
 		data.Duplicates = append(data.Duplicates, duplicateView{
