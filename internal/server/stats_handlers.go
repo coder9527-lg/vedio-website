@@ -4,6 +4,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -41,6 +42,15 @@ type statsData struct {
 	RatingDist     []distItem   // 1–5 星评分分布（5★→1★ 降序）
 	HasTrend       bool         // 近 30 天内是否存在有效观看事件
 	HasRating      bool         // 是否存在任意评分
+
+	// REQ-011 观影足迹：人物 Top / 单次观影时长分布 / 往年今日
+	Directors    []personStat
+	Actors       []personStat
+	HasPersons   bool
+	SessionDist  []sessionBucket
+	HasSessions  bool
+	OnThisDay    []onThisDayItem
+	HasOnThisDay bool
 }
 
 // trendWindowDays 是近 30 天滚动趋势的固定窗口长度（今天-29 … 今天）。
@@ -107,7 +117,9 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Printf("读取观看历史事件失败: %v", err)
 	}
-	data.TrendDays, data.HasTrend = s.buildTrendDays(events, time.Now())
+	// 单次请求内统一"今天"，避免跨零点时趋势与往年今日取到不同日期
+	now := time.Now()
+	data.TrendDays, data.HasTrend = s.buildTrendDays(events, now)
 	data.WeekdayHeat = s.buildWeekdayHeat(events)
 
 	ratings, err := s.store.RatingMap()
@@ -115,6 +127,12 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		log.Printf("读取评分分布失败: %v", err)
 	}
 	data.RatingDist, data.HasRating = buildRatingDistribution(ratings)
+
+	// REQ-011：人物观看 Top / 单次观影时长分布 / 往年今日，同样请求时只读内存聚合
+	data.Directors, data.Actors = s.buildPersonTop(events)
+	data.HasPersons = len(data.Directors)+len(data.Actors) > 0
+	data.SessionDist, data.HasSessions = s.buildSessionDistribution(events)
+	data.OnThisDay, data.HasOnThisDay = s.buildOnThisDay(events, now)
 
 	s.renderWithUser(w, r, "stats.html", &data)
 }
@@ -363,4 +381,233 @@ func buildRatingDistribution(ratings map[string]store.Rating) ([]distItem, bool)
 		})
 	}
 	return rows, true
+}
+
+// REQ-011 观影足迹：人物 Top / 会话时长分布 / 往年今日。全部在请求时基于
+// AllWatchEvents 与内存 Metadata 聚合，零 schema、零额外 IO。
+
+// 各分区的固定上限（包内常量，不开放为配置项）。
+const (
+	personTopLimit = 5 // 导演、演员各自取前 5
+	onThisDayLimit = 8 // 往年今日最多展示 8 条
+)
+
+// 会话时长分桶边界（秒，左闭右开，最后一桶右开）。
+const (
+	sessionBucket15Min  = 15 * 60
+	sessionBucket30Min  = 30 * 60
+	sessionBucket60Min  = 60 * 60
+	sessionBucket120Min = 120 * 60
+)
+
+// personStat 是「常看导演/演员」的一项：名称、累计秒数、参与片数、条宽百分比与人物页链接。
+type personStat struct {
+	Name    string
+	Seconds float64
+	Videos  int
+	Percent float64
+	URL     string
+	Kind    string // director | actor
+}
+
+// personAcc 是聚合阶段的累加器：同一人的累计秒数与去重视频集合。
+type personAcc struct {
+	seconds float64
+	videos  map[string]bool
+}
+
+// sessionBucket 是单次观影时长分布的一行。
+type sessionBucket struct {
+	Key     string // lt15 | 15to30 | 30to60 | 60to120 | gte120
+	Label   string
+	Count   int
+	Percent float64
+}
+
+// onThisDayItem 是「往年今日」的一条记录。
+type onThisDayItem struct {
+	Year    int
+	Title   string
+	VideoID string
+}
+
+// buildPersonTop 统计累计观看秒数最高的导演/演员各 Top N。
+// 口径：仅统计仍在媒体库、且有元信息的视频；同一视频同一人多条会话重复累加；
+// 排序为秒数降序 → 名称升序（确定性）。
+func (s *Server) buildPersonTop(events []store.WatchEvent) (directors, actors []personStat) {
+	dirAcc := map[string]*personAcc{}
+	actAcc := map[string]*personAcc{}
+	for _, ev := range events {
+		if ev.WatchSeconds <= 0 {
+			continue
+		}
+		if _, ok := s.library.Get(ev.VideoID); !ok {
+			continue // 悬空事件与其它分区同口径跳过
+		}
+		md := s.library.Metadata(ev.VideoID)
+		if md == nil {
+			continue // 无元信息无法归属到人物
+		}
+		accumulatePersons(dirAcc, md.Directors, ev)
+		accumulatePersons(actAcc, md.Actors, ev)
+	}
+	return topPersonStats(dirAcc, "director"), topPersonStats(actAcc, "actor")
+}
+
+// accumulatePersons 把一条事件的时长累加到若干人名下，并记录其参与片。
+func accumulatePersons(acc map[string]*personAcc, names []string, ev store.WatchEvent) {
+	for _, raw := range names {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			continue
+		}
+		a := acc[name]
+		if a == nil {
+			a = &personAcc{videos: map[string]bool{}}
+			acc[name] = a
+		}
+		a.seconds += ev.WatchSeconds
+		a.videos[ev.VideoID] = true
+	}
+}
+
+// topPersonStats 把累加器转成排序、截断并换算条宽百分比的展示切片。
+func topPersonStats(acc map[string]*personAcc, kind string) []personStat {
+	if len(acc) == 0 {
+		return nil
+	}
+	items := make([]personStat, 0, len(acc))
+	for name, a := range acc {
+		items = append(items, personStat{
+			Name:    name,
+			Seconds: a.seconds,
+			Videos:  len(a.videos),
+			Kind:    kind,
+			URL:     "/person/" + url.PathEscape(name), // 与模板 personURL 同口径
+		})
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].Seconds != items[j].Seconds {
+			return items[i].Seconds > items[j].Seconds
+		}
+		return items[i].Name < items[j].Name
+	})
+	if len(items) > personTopLimit {
+		items = items[:personTopLimit]
+	}
+	maxSeconds := items[0].Seconds
+	for i := range items {
+		if maxSeconds > 0 {
+			items[i].Percent = items[i].Seconds / maxSeconds * 100
+		}
+	}
+	return items
+}
+
+// buildSessionDistribution 把每次播放会话的 watch_seconds 落入 5 个固定时长桶。
+// 仅统计正时长且视频仍在库的事件；无任何会话时返回 nil 与 false。
+func (s *Server) buildSessionDistribution(events []store.WatchEvent) ([]sessionBucket, bool) {
+	buckets := []sessionBucket{
+		{Key: "lt15", Label: "少于 15 分钟"},
+		{Key: "15to30", Label: "15–30 分钟"},
+		{Key: "30to60", Label: "30–60 分钟"},
+		{Key: "60to120", Label: "1–2 小时"},
+		{Key: "gte120", Label: "2 小时以上"},
+	}
+	total := 0
+	for _, ev := range events {
+		if ev.WatchSeconds <= 0 {
+			continue
+		}
+		if _, ok := s.library.Get(ev.VideoID); !ok {
+			continue
+		}
+		idx := 4
+		switch {
+		case ev.WatchSeconds < sessionBucket15Min:
+			idx = 0
+		case ev.WatchSeconds < sessionBucket30Min:
+			idx = 1
+		case ev.WatchSeconds < sessionBucket60Min:
+			idx = 2
+		case ev.WatchSeconds < sessionBucket120Min:
+			idx = 3
+		}
+		buckets[idx].Count++
+		total++
+	}
+	if total == 0 {
+		return nil, false
+	}
+	maxCount := 0
+	for _, b := range buckets {
+		if b.Count > maxCount {
+			maxCount = b.Count
+		}
+	}
+	for i := range buckets {
+		if maxCount > 0 {
+			buckets[i].Percent = float64(buckets[i].Count) / float64(maxCount) * 100
+		}
+	}
+	return buckets, true
+}
+
+// buildOnThisDay 匹配"往年同月同日"的观看记录：只取年份小于今年的本地日期，
+// 按（年份 + 视频）去重，年份降序 → 开始时间降序，最多 onThisDayLimit 条。
+// 闰日 2-29 只匹配历史闰年，不退化到 2-28。
+func (s *Server) buildOnThisDay(events []store.WatchEvent, now time.Time) ([]onThisDayItem, bool) {
+	type seenKey struct {
+		year    int
+		videoID string
+	}
+	type picked struct {
+		item  onThisDayItem
+		start time.Time
+	}
+	seen := map[seenKey]bool{}
+	var picks []picked
+	for _, ev := range events {
+		local := ev.StartedAt.Local()
+		if local.Year() >= now.Year() {
+			continue // 今年（含未来异常时间）不计入"往年"
+		}
+		if local.Month() != now.Month() || local.Day() != now.Day() {
+			continue
+		}
+		v, ok := s.library.Get(ev.VideoID)
+		if !ok {
+			continue
+		}
+		key := seenKey{year: local.Year(), videoID: ev.VideoID}
+		if seen[key] {
+			continue // 同一视频同年同日多次会话只展示一次
+		}
+		seen[key] = true
+		title := v.Name
+		if md := s.library.Metadata(ev.VideoID); md != nil && strings.TrimSpace(md.Title) != "" {
+			title = md.Title
+		}
+		picks = append(picks, picked{
+			item:  onThisDayItem{Year: local.Year(), Title: title, VideoID: ev.VideoID},
+			start: local,
+		})
+	}
+	if len(picks) == 0 {
+		return nil, false
+	}
+	sort.Slice(picks, func(i, j int) bool {
+		if picks[i].item.Year != picks[j].item.Year {
+			return picks[i].item.Year > picks[j].item.Year
+		}
+		return picks[i].start.After(picks[j].start)
+	})
+	if len(picks) > onThisDayLimit {
+		picks = picks[:onThisDayLimit]
+	}
+	out := make([]onThisDayItem, 0, len(picks))
+	for _, p := range picks {
+		out = append(out, p.item)
+	}
+	return out, true
 }

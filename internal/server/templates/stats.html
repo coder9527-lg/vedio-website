@@ -190,6 +190,65 @@
       {{end}}
     </section>
 
+    <!-- REQ-011：常看导演/演员 Top（按累计观看秒数，链接既有 /person 页） -->
+    <section class="dist-section" aria-label="常看人物" data-person-top>
+      <h2 class="shelf-title">常看导演 / 演员</h2>
+      {{if .HasPersons}}
+      {{if .Directors}}
+      <p class="hint">导演 Top</p>
+      {{range .Directors}}
+      <div class="dist-row" data-person-item data-kind="director" data-seconds="{{.Seconds}}">
+        <a class="dist-name" href="{{.URL}}">{{.Name}}</a>
+        <span class="dist-bar"><span class="dist-fill" style="width: {{.Percent}}%"></span></span>
+        <span class="dist-count">{{formatWatchHours .Seconds}} · {{.Videos}} 部</span>
+      </div>
+      {{end}}
+      {{end}}
+      {{if .Actors}}
+      <p class="hint">演员 Top</p>
+      {{range .Actors}}
+      <div class="dist-row" data-person-item data-kind="actor" data-seconds="{{.Seconds}}">
+        <a class="dist-name" href="{{.URL}}">{{.Name}}</a>
+        <span class="dist-bar"><span class="dist-fill" style="width: {{.Percent}}%"></span></span>
+        <span class="dist-count">{{formatWatchHours .Seconds}} · {{.Videos}} 部</span>
+      </div>
+      {{end}}
+      {{end}}
+      {{else}}
+      <p class="empty" data-person-empty>暂无可统计的人物观看数据（需要影片元信息中的导演或演员）。</p>
+      {{end}}
+    </section>
+
+    <!-- REQ-011：单次观影时长分布（5 个固定桶，按会话计数） -->
+    <section class="dist-section" aria-label="单次观影时长分布" data-session-dist>
+      <h2 class="shelf-title">单次观影时长分布</h2>
+      {{if .HasSessions}}
+      {{range .SessionDist}}
+      <div class="dist-row" data-session-row data-bucket="{{.Key}}">
+        <span class="dist-name">{{.Label}}</span>
+        <span class="dist-bar"><span class="dist-fill" style="width: {{.Percent}}%"></span></span>
+        <span class="dist-count">{{.Count}} 次</span>
+      </div>
+      {{end}}
+      {{else}}
+      <p class="empty" data-session-empty>暂无播放会话，产生观看记录后这里会显示单次观影时长分布。</p>
+      {{end}}
+    </section>
+
+    <!-- REQ-011：往年今日（只比月-日、年份小于今年，按视频+年份去重） -->
+    <section class="dist-section" aria-label="往年今日" data-onyear-today>
+      <h2 class="shelf-title">往年今日</h2>
+      {{if .HasOnThisDay}}
+      <div class="tag-chips">
+        {{range .OnThisDay}}
+        <a class="tab tab-chip" data-onyear-item data-year="{{.Year}}" href="/watch/{{.VideoID}}">{{.Year}} · {{.Title}}</a>
+        {{end}}
+      </div>
+      {{else}}
+      <p class="empty" data-onyear-empty>往年今天还没有观看记录，明年今天再来看看。</p>
+      {{end}}
+    </section>
+
     {{if .RecentCards}}
     <section class="shelf" aria-label="最近观看">
       <h2 class="shelf-title">最近观看</h2>
